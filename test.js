@@ -106,3 +106,67 @@ test('upload button works when readiness request fails; invalid destination and 
   assert.equal(vm.runInContext('queue[0].state',context),'done');
   assert.equal(e('send').disabled,true);
 });
+
+
+test('saved album can be found by name after a page reload without re-entering its link',async()=>{
+  const vm=require('node:vm');
+  const html=await fs.readFile(path.join(__dirname,'index.html'),'utf8');
+  const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const data=new Map();
+  let blocked=false;
+  class Element {
+    constructor(){this.value='';this.disabled=false;this.children=[];this.classList={toggle(){},add(){},remove(){}};}
+    append(...children){this.children.push(...children);}
+    replaceChildren(...children){this.children=children;}
+    add(child){this.children.push(child);}
+    addEventListener(){}
+    focus(){}
+  }
+  const localStorage={getItem(key){return data.get(key)||null;},setItem(key,value){if(blocked)throw Error('storage blocked');data.set(key,value);}};
+  const makePage=()=>{
+    const nodes=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
+    const e=id=>nodes.get(id);
+    e('album-mode').value='normal';
+    const context=vm.createContext({
+      document:{getElementById:e,createElement:()=>new Element()},
+      Option:class {constructor(label,value){this.label=label;this.value=value;}},
+      localStorage,URL,
+      fetch:async url=>({ok:true,json:async()=>url==='/api/status'?{engine:true,account:true,busy:false,maxBytes:4*1024*1024*1024}:[]}),
+      setInterval(){},
+    });
+    vm.runInContext(script,context);
+    e('album-mode').value='existing';e('album-mode').onchange();
+    return {e,dest:()=>vm.runInContext('destination()',context)};
+  };
+  const id='AF1Qip_filmesAlbum123';
+  let page=makePage();
+  page.e('album-target').value='https://photos.google.com/u/1/album/'+id;page.e('album-target').oninput();
+  page.e('album-label').value='Filmes';page.e('album-label').oninput();
+  page.e('save-album').onclick();
+  assert.match(page.e('album-notice').textContent,/Álbum salvo/);
+  assert.equal(JSON.parse(data.get('galeria.albums.v1'))[0].key,id);
+  // New JS execution and fresh DOM simulate a full reload.
+  page=makePage();
+  assert.equal(page.e('album-target').value,'');
+  page.e('album-search').value='filmes';page.e('album-search').oninput();
+  assert.equal(page.dest().target,id);
+  assert.equal(page.e('album-results').value,id);
+  assert.equal(page.e('album-validation').hidden,true);
+  assert.match(page.e('search-note').textContent,/Não precisa colar/);
+  page.e('album-search').value='outro';page.e('album-search').oninput();
+  assert.equal(page.dest(),null);
+  assert.equal(page.e('album-target').value,'');
+  // Duplicated names must not cause an automatic upload to the wrong album.
+  const duplicate='AF1Qip_filmesOutro123';
+  page.e('album-target').value=duplicate;page.e('album-target').oninput();
+  page.e('album-label').value='Filmes';page.e('save-album').onclick();
+  page=makePage();
+  page.e('album-search').value='filmes';page.e('album-search').oninput();
+  assert.equal(page.dest(),null);
+  page.e('album-results').value=duplicate;page.e('album-results').onchange();
+  assert.equal(page.dest().target,duplicate);
+  blocked=true;
+  page.e('album-target').value='AF1Qip_novoAlbum789';page.e('album-target').oninput();
+  page.e('album-label').value='Outro';page.e('save-album').onclick();
+  assert.match(page.e('album-notice').textContent,/bloqueou o salvamento/);
+});
