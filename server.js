@@ -115,7 +115,9 @@ async function processJob(job,dir,file){
 }
 async function upload(req,res){
   if(!originHeader(req)||req.headers['x-upload-request']!=='1')return json(res,403,{error:'Solicitação de envio inválida.'});
-  if(!readiness().engine||!readiness().account)return json(res,503,{error:'GoToHP ainda não configurado no servidor.'});
+  const ready=readiness();
+  if(!ready.engine)return json(res,503,{error:'O executável do GoToHP não está instalado no servidor.'});
+  if(!ready.account)return json(res,503,{error:'A configuração da conta GoToHP não foi encontrada. Confira o arquivo secreto gotohp.config no Render.'});
   if(busy)return json(res,409,{error:'Outro envio está em andamento. Aguarde.'});
   let name,album;
   try{name=safeName(req.headers['x-file-name']);album=parseAlbum(req.headers);}catch(e){return json(res,400,{error:e.message});}

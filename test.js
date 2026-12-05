@@ -49,3 +49,60 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   const hist=await fetch(base+'/api/jobs',{headers:{Authorization:auth}}).then(r=>r.json());assert.equal(hist.length,8);
  }finally{child.kill();await fs.rm(dir,{recursive:true,force:true});}
 });
+
+
+test('upload button works when readiness request fails; invalid destination and retry are visible', async()=>{
+  const vm=require('node:vm');
+  const html=await fs.readFile(path.join(__dirname,'index.html'),'utf8');
+  const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  class Element {
+    constructor(value=''){this.value=value;this.disabled=false;this.children=[];this.classList={toggle(){},add(){},remove(){}};}
+    append(...children){this.children.push(...children);}
+    replaceChildren(...children){this.children=children;}
+    add(child){this.children.push(child);}
+    addEventListener(){}
+    focus(){this.focused=true;}
+  }
+  const nodes=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
+  nodes.get('album-mode').value='normal';
+  const e=id=>nodes.get(id);
+  let code=503,posts=[];
+  class FakeXHR {
+    constructor(){this.headers={};this.upload={};}
+    open(method,url){this.url=url;}
+    setRequestHeader(key,val){this.headers[key]=val;}
+    send(file){posts.push({file,headers:this.headers});this.status=code;this.responseText=JSON.stringify(code===202?{id:'mock-job',albumLabel:'Biblioteca'}:{error:'Configuração da conta ausente.'});this.onload();}
+  }
+  const context=vm.createContext({
+    document:{getElementById:e,createElement:()=>new Element()},
+    Option:class {constructor(label,value){this.label=label;this.value=value;}},
+    localStorage:{getItem(){return null;},setItem(){}},
+    URL,XMLHttpRequest:FakeXHR,
+    fetch:async url=>{
+      if(url==='/api/status')throw Error('temporary status failure');
+      if(url==='/api/jobs')return {ok:true,json:async()=>[]};
+      if(url==='/api/jobs/mock-job')return {ok:true,json:async()=>({id:'mock-job',name:'foto.jpg',size:20,state:'done',message:'Confirmado',albumLabel:'Biblioteca'})};
+      throw Error('Unexpected URL '+url);
+    },
+    setTimeout(fn){queueMicrotask(fn);},setInterval(){},
+  });
+  vm.runInContext(script,context);
+  await new Promise(r=>setImmediate(r));
+  e('files').onchange({target:{files:[{name:'foto.jpg',size:20,lastModified:1}],value:''}});
+  assert.equal(e('send').disabled,false);
+  e('album-mode').value='new';e('album-mode').onchange();
+  await e('send').onclick();
+  assert.equal(posts.length,0);assert.equal(e('new-album').focused,true);
+  assert.match(e('album-notice').textContent,/nome/);
+  e('album-mode').value='normal';e('album-mode').onchange();
+  await e('send').onclick();
+  assert.equal(posts.length,1);
+  assert.match(e('album-notice').textContent,/Configuração da conta ausente/);
+  assert.equal(e('send').disabled,false);
+  code=202;
+  await e('send').onclick();
+  assert.equal(posts.length,2);
+  assert.equal(posts[1].headers['X-Album-Mode'],'normal');
+  assert.equal(vm.runInContext('queue[0].state',context),'done');
+  assert.equal(e('send').disabled,true);
+});
