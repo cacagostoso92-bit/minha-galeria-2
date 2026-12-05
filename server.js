@@ -11,7 +11,8 @@ const { pipeline } = require('node:stream/promises');
 const password=process.env.APP_PASSWORD;
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
 const config=process.env.GOTOHP_CONFIG_PATH || '/etc/secrets/gotohp.config';
-const maxBytes=1024*1024*1024;
+const maxBytes=4*1024*1024*1024;
+const reserveBytes=128*1024*1024;
 const jobs=new Map();
 let busy=false;
 const mediaExt=new Set(['.jpg','.jpeg','.png','.gif','.webp','.heic','.heif','.avif','.bmp','.tif','.tiff','.dng','.mp4','.mov','.m4v','.webm','.avi','.mkv','.mpg','.mpeg','.3gp','.mts','.m2ts']);
@@ -41,7 +42,7 @@ function runEngine(file,localConfig){
     // Pass only the minimum environment; never expose the site's password to child processes.
     const child=spawn(bin,args,{env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:path.dirname(localConfig),LANG:'C.UTF-8'},stdio:['ignore','pipe','pipe'],shell:false});
     let out='',tooMuch=false,timedOut=false;
-    const timer=setTimeout(()=>{timedOut=true;child.kill('SIGKILL');},45*60*1000);
+    const timer=setTimeout(()=>{timedOut=true;child.kill('SIGKILL');},90*60*1000);
     child.stdout.on('data',d=>{if(out.length+d.length>1024*1024){tooMuch=true;child.kill('SIGKILL');}else out+=d.toString();});
     // Never publish raw GoToHP output, which can include account information.
     child.stderr.resume();
@@ -78,16 +79,24 @@ async function upload(req,res){
   let name;
   try{name=safeName(req.headers['x-file-name']);}catch(e){return json(res,400,{error:e.message});}
   const length=Number(req.headers['content-length']);
-  if(Number.isFinite(length)&&(length<=0||length>maxBytes))return json(res,413,{error:'Limite de 1 GB por arquivo.'});
+  if(Number.isFinite(length)&&(length<=0||length>maxBytes))return json(res,413,{error:'Limite de 4 GB por arquivo.'});
   busy=true;
   let dir;
   try{
+    // Check available temporary disk for large uploads before accepting their body.
+    if(Number.isFinite(length)&&length>0){
+      const disk=await fsp.statfs(os.tmpdir());
+      if(disk.bavail*disk.bsize<length+reserveBytes){
+        busy=false;
+        return json(res,507,{error:'Espaço temporário insuficiente no servidor para este arquivo.'});
+      }
+    }
     dir=await fsp.mkdtemp(path.join(os.tmpdir(),'galeria-upload-'));
     // Keep file separate from the configuration, including filenames that may collide.
     const mediaDir=path.join(dir,'media');await fsp.mkdir(mediaDir,{mode:0o700});
     const file=path.join(mediaDir,name);
     let size=0;
-    const limiter=new Transform({transform(chunk,enc,cb){size+=chunk.length;if(size>maxBytes)return cb(Error('Limite de 1 GB por arquivo.'));cb(null,chunk);}});
+    const limiter=new Transform({transform(chunk,enc,cb){size+=chunk.length;if(size>maxBytes)return cb(Error('Limite de 4 GB por arquivo.'));cb(null,chunk);}});
     await pipeline(req,limiter,fs.createWriteStream(file,{mode:0o600,flags:'wx'}));
     if(!size)throw Error('Arquivo vazio.');
     const job={id:crypto.randomUUID(),name,size,state:'sending',message:'Enviando ao Google Fotos...',createdAt:new Date().toISOString()};
@@ -98,7 +107,7 @@ async function upload(req,res){
   }catch(e){
     if(dir)await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});
     busy=false;
-    if(!res.destroyed&&!res.headersSent)json(res,400,{error:'Não foi possível receber o arquivo.'});
+    if(!res.destroyed&&!res.headersSent)json(res,e.code==='ENOSPC'?507:400,{error:e.code==='ENOSPC'?'Espaço temporário insuficiente no servidor.':'Não foi possível receber o arquivo.'});
   }
 }
 const server=http.createServer(async(req,res)=>{
@@ -115,5 +124,5 @@ const server=http.createServer(async(req,res)=>{
     json(res,404,{error:'Rota não encontrada.'});
   }catch{if(!res.headersSent&&!res.destroyed)json(res,500,{error:'Erro interno do servidor.'});}
 });
-server.requestTimeout=45*60*1000;
+server.requestTimeout=90*60*1000;
 server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Minha Galeria iniciada.'));
