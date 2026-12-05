@@ -9,7 +9,7 @@ Interface web própria para o GoToHP original ([xob0t/gotohp](https://github.com
 - O CLI precisa de configuração pessoal válida. Em Environment > Secret Files, crie `gotohp.config` com a configuração da conta do GoToHP. O caminho padrão é `/etc/secrets/gotohp.config`; opção `GOTOHP_CONFIG_PATH` permite outro caminho. Não coloque credenciais em código, logs ou GitHub.
 - O arquivo é copiado para uma pasta temporária privada durante cada envio. Não são enviados tokens pela interface web.
 - A conexão não é validada até um envio real. Configurações ligadas a um dispositivo ou expiradas podem falhar no Linux. O GoToHP é não oficial e armazenamento ilimitado não é garantido.
-- Limite de 100 MB por arquivo; uma transferência por vez. O progresso de navegador mede os bytes para o Render; o processamento do GoToHP usa estado indeterminado até o resultado JSON real. O histórico é volátil e os arquivos temporários são removidos ao final. Se o Render reiniciar, resultados podem ficar desconhecidos; confira no Google Fotos antes de reenviar.
+- Limite de 1 GB por arquivo; uma transferência por vez; prazo de até 45 minutos para cada etapa (recepção e envio ao Google). O progresso de navegador mede os bytes para o Render; o processamento do GoToHP usa estado indeterminado até o resultado JSON real. O histórico é volátil e os arquivos temporários são removidos ao final. Se o Render reiniciar, resultados podem ficar desconhecidos; confira no Google Fotos antes de reenviar.
 
 ## Desenvolvimento
 

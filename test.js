@@ -19,7 +19,7 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   let health;for(let i=0;i<40;i++){try{health=await fetch(base+'/healthz');break;}catch{await pause(100);}}
   assert.equal(health.status,200);
   assert.equal((await fetch(base+'/')).status,401);
-  const status=await fetch(base+'/api/status',{headers:{Authorization:auth}}).then(r=>r.json());assert.equal(status.engine,true);assert.equal(status.account,true);
+  const status=await fetch(base+'/api/status',{headers:{Authorization:auth}}).then(r=>r.json());assert.equal(status.engine,true);assert.equal(status.account,true);assert.equal(status.maxBytes,1024*1024*1024);
   const call=(name,extra={})=>fetch(base+'/api/upload',{method:'POST',headers:{Authorization:auth,'X-Upload-Request':'1','X-File-Name':encodeURIComponent(name),...extra},body:Buffer.from('fake media')});
   assert.equal((await call('wrong.txt')).status,400);assert.equal((await call('file.jpg',{Origin:'https://wrong.example'})).status,403);
   for(const [name,state] of [['foto.jpg','done'],['duplicate.jpg','skipped'],['fail.jpg','error']]){
