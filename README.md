@@ -1,2 +1,16 @@
-# Minha Galeria
-Servidor inicial protegido por APP_PASSWORD. Login owner. A galeria e integração GoToHP ainda precisam ser implementadas. Não armazene credenciais no GitHub.
+# Minha Galeria — uploader web
+
+Interface web própria para o GoToHP original ([xob0t/gotohp](https://github.com/xob0t/gotohp)), versão v0.11.0, licença MIT. O instalador tenta compilar o código original sem GUI; se isso não for possível, baixa o executável publicado pelo projeto e verifica SHA-256. Não modifica o mecanismo de upload original. 
+
+## Render existente
+
+- Runtime Node, plano Free, build `npm install`, start `npm start`.
+- Mantenha `APP_PASSWORD` configurada. Usuário: `owner`.
+- O CLI precisa de configuração pessoal válida. Em Environment > Secret Files, crie `gotohp.config` com a configuração da conta do GoToHP. O caminho padrão é `/etc/secrets/gotohp.config`; opção `GOTOHP_CONFIG_PATH` permite outro caminho. Não coloque credenciais em código, logs ou GitHub.
+- O arquivo é copiado para uma pasta temporária privada durante cada envio. Não são enviados tokens pela interface web.
+- A conexão não é validada até um envio real. Configurações ligadas a um dispositivo ou expiradas podem falhar no Linux. O GoToHP é não oficial e armazenamento ilimitado não é garantido.
+- Limite de 100 MB por arquivo; uma transferência por vez. O progresso de navegador mede os bytes para o Render; o processamento do GoToHP usa estado indeterminado até o resultado JSON real. O histórico é volátil e os arquivos temporários são removidos ao final. Se o Render reiniciar, resultados podem ficar desconhecidos; confira no Google Fotos antes de reenviar.
+
+## Desenvolvimento
+
+`GOTOHP_SKIP_INSTALL=1 npm install`; defina `GOTOHP_BIN` para um executável compatível e `GOTOHP_CONFIG_PATH` para seu arquivo privado. Execute `npm test` para testes sem acesso ao Google.
