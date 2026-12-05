@@ -35,10 +35,43 @@ function safeName(input){
   if(!mediaExt.has(ext)||name.length>200||!name)throw Error('Tipo de arquivo não suportado ou nome inválido.');
   return name;
 }
-function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null};}
-function runEngine(file,localConfig){
+const albumKeyPattern=/^AF1Qip[A-Za-z0-9_-]{4,300}$/;
+function parseAlbumKey(value){
+  if(albumKeyPattern.test(value))return value;
+  try{
+    const url=new URL(value);
+    const match=url.pathname.match(/^\/(?:u\/\d+\/)?album\/(AF1Qip[A-Za-z0-9_-]{4,300})\/?$/);
+    if(url.protocol==='https:'&&url.hostname==='photos.google.com'&&!url.username&&!url.password&&!url.port&&match)return match[1];
+  }catch{}
+  throw Error('Use o link completo do álbum do Google Fotos ou seu ID AF1Qip...');
+}
+function albumText(raw){
+  let value;
+  try{value=decodeURIComponent(String(raw||'')).trim();}catch{throw Error('Nome ou link de álbum inválido.');}
+  if(value.length>500||/[\u0000-\u001f\u007f]/.test(value))throw Error('Nome ou link de álbum inválido.');
+  return value;
+}
+function parseAlbum(headers){
+  const mode=headers['x-album-mode']||'normal';
+  if(mode==='normal')return {mode,label:'Biblioteca'};
+  const target=albumText(headers['x-album-target']);
+  if(mode==='existing'){
+    const key=parseAlbumKey(target);
+    const label=albumText(headers['x-album-label']);
+    if(label.length>150)throw Error('Nome do álbum muito longo.');
+    return {mode,target:key,label:label||'Álbum '+key.slice(0,14)+'…'};
+  }
+  if(mode==='new'){
+    if(!target||target.length>150||/^AUTO$/i.test(target)||target.startsWith('AF1Qip'))throw Error('Informe um nome de álbum válido (até 150 caracteres, diferente de AUTO ou de um ID AF1Qip).');
+    return {mode,target,label:target};
+  }
+  throw Error('Destino do envio inválido.');
+}
+function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null,albumMode:job.album.mode,albumLabel:job.album.label,albumKey:job.albumKey||null};}
+function runEngine(file,localConfig,album){
   return new Promise((resolve,reject)=>{
     const args=['--config',localConfig,'upload',file,'--threads','1','--no-tui','--log-level','error'];
+    if(album.mode!=='normal')args.push('--album='+album.target);
     // Pass only the minimum environment; never expose the site's password to child processes.
     const child=spawn(bin,args,{env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:path.dirname(localConfig),LANG:'C.UTF-8'},stdio:['ignore','pipe','pipe'],shell:false});
     let out='',tooMuch=false,timedOut=false;
@@ -53,8 +86,16 @@ function runEngine(file,localConfig){
       if(tooMuch)return reject(Error('Resposta do GoToHP excedeu o limite.'));
       let result;
       try{result=JSON.parse(out.trim());}catch{return reject(Error('O GoToHP não confirmou o envio. Confira a configuração da conta.'));}
+      if(!result||result.total!==1||(!result.succeeded&&!result.skipped))return reject(Error('O GoToHP não confirmou o envio. Confira sua conta e tente novamente.'));
+      if(album.mode!=='normal'){
+        const summary=result.album;
+        const keys=Array.isArray(summary?.albumKeys)?summary.albumKeys.filter(k=>typeof k==='string'&&albumKeyPattern.test(k)):[];
+        const key=album.mode==='existing'?keys.find(k=>k===album.target):keys[0];
+        if(code===0&&!result.failed&&!summary?.error&&summary?.itemsAdded>=1&&key)return resolve({state:'done',albumKey:key,message:'Arquivo adicionado ao álbum.'});
+        if(result.succeeded===1&&!result.failed)return resolve({state:'partial',message:'Arquivo enviado, mas a inclusão no álbum não foi confirmada. Confira no Google Fotos.'});
+        if(result.skipped===1&&code===0&&!result.failed)return resolve({state:'skipped',message:'Arquivo ignorado; inclusão no álbum não confirmada.'});
+      }
       if(code!==0||result.failed>0)return reject(Error('O GoToHP informou uma falha. Confira sua conta e tente novamente.'));
-      if(result.total!==1||(!result.succeeded&&!result.skipped))return reject(Error('Nenhum arquivo foi confirmado pelo GoToHP.'));
       if(result.succeeded===1)return resolve({state:'done',message:'Envio confirmado pelo GoToHP.'});
       if(result.skipped===1)return resolve({state:'skipped',message:'Arquivo ignorado pelo GoToHP (possivelmente já existente).'});
       reject(Error('Resultado inesperado do GoToHP.'));
@@ -68,7 +109,7 @@ async function processJob(job,dir,file){
     const localConfig=path.join(dir,'gotohp.config');
     await fsp.copyFile(config,localConfig);
     await fsp.chmod(localConfig,0o600);
-    result=await runEngine(file,localConfig);
+    result=await runEngine(file,localConfig,job.album);
   }catch(e){result={state:'error',message:e.message.startsWith('O GoToHP')||e.message.startsWith('Nenhum arquivo')||e.message.startsWith('Tempo máximo')?e.message:'Falha ao enviar. Verifique a configuração e tente novamente.'};}
   finally{await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});Object.assign(job,result);job.finishedAt=new Date().toISOString();busy=false;}
 }
@@ -76,8 +117,8 @@ async function upload(req,res){
   if(!originHeader(req)||req.headers['x-upload-request']!=='1')return json(res,403,{error:'Solicitação de envio inválida.'});
   if(!readiness().engine||!readiness().account)return json(res,503,{error:'GoToHP ainda não configurado no servidor.'});
   if(busy)return json(res,409,{error:'Outro envio está em andamento. Aguarde.'});
-  let name;
-  try{name=safeName(req.headers['x-file-name']);}catch(e){return json(res,400,{error:e.message});}
+  let name,album;
+  try{name=safeName(req.headers['x-file-name']);album=parseAlbum(req.headers);}catch(e){return json(res,400,{error:e.message});}
   const length=Number(req.headers['content-length']);
   if(Number.isFinite(length)&&(length<=0||length>maxBytes))return json(res,413,{error:'Limite de 4 GB por arquivo.'});
   busy=true;
@@ -99,7 +140,7 @@ async function upload(req,res){
     const limiter=new Transform({transform(chunk,enc,cb){size+=chunk.length;if(size>maxBytes)return cb(Error('Limite de 4 GB por arquivo.'));cb(null,chunk);}});
     await pipeline(req,limiter,fs.createWriteStream(file,{mode:0o600,flags:'wx'}));
     if(!size)throw Error('Arquivo vazio.');
-    const job={id:crypto.randomUUID(),name,size,state:'sending',message:'Enviando ao Google Fotos...',createdAt:new Date().toISOString()};
+    const job={id:crypto.randomUUID(),name,size,album,state:'sending',message:'Enviando ao Google Fotos...',createdAt:new Date().toISOString()};
     jobs.set(job.id,job);
     for(const [id,row] of jobs){if(jobs.size<=200)break;if(row.finishedAt)jobs.delete(id);}
     json(res,202,view(job));

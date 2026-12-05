@@ -11,6 +11,13 @@ Interface web própria para o GoToHP original ([xob0t/gotohp](https://github.com
 - A conexão não é validada até um envio real. Configurações ligadas a um dispositivo ou expiradas podem falhar no Linux. O GoToHP é não oficial e armazenamento ilimitado não é garantido.
 - Limite de 4 GB por arquivo; uma transferência por vez; prazo de até 90 minutos para cada etapa (recepção e envio ao Google). O limite é do aplicativo, sujeito ao espaço temporário e recursos do Render e aos limites do Google Fotos. O progresso de navegador mede os bytes para o Render; o processamento do GoToHP usa estado indeterminado até o resultado JSON real. O histórico é volátil e os arquivos temporários são removidos ao final. Se o Render reiniciar, resultados podem ficar desconhecidos; confira no Google Fotos antes de reenviar.
 
+## Destino e pesquisa de álbuns
+
+- **Upload normal:** envia à biblioteca sem álbum.
+- **Álbum existente:** escolha um álbum cadastrado por nome ou informe o link completo `https://photos.google.com/album/AF1Qip...` (também aceita `/u/N/album/...`) ou o identificador AF1Qip. O nome opcional é usado para pesquisar e cadastrar. Links curtos ou compartilhados não são resolvidos automaticamente.
+- **Novo álbum:** crie um álbum com o nome escolhido no primeiro upload confirmado; os próximos arquivos reutilizam o ID retornado pelo GoToHP, evitando criar um álbum por arquivo.
+- A pesquisa filtra até 200 álbuns salvos neste navegador (criados ou cadastrados pelo link), não consulta todos os álbuns da conta Google. O GoToHP v0.11.0 não oferece essa listagem. Em falha de inclusão, verifique o Google Fotos antes de reenviar.
+
 ## Desenvolvimento
 
 `GOTOHP_SKIP_INSTALL=1 npm install`; defina `GOTOHP_BIN` para um executável compatível e `GOTOHP_CONFIG_PATH` para seu arquivo privado. Execute `npm test` para testes sem acesso ao Google.
