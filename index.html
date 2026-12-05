@@ -9,7 +9,7 @@
 <main><section class="card"><h1>Envie suas memórias</h1><p>Selecione fotos e vídeos para enviar diretamente à sua conta. O servidor usa arquivos temporários e os remove ao terminar.</p><div id="status" class="status" role="status">Verificando servidor...</div><fieldset id="destination" class="destination"><legend>Destino do envio</legend>
 <label for="album-mode">Como deseja enviar?</label><select id="album-mode"><option value="normal">Upload normal — biblioteca</option><option value="existing">Adicionar a um álbum existente</option><option value="new">Criar um novo álbum</option></select>
 <div id="existing-panel" hidden><label for="album-search">Pesquisar álbuns cadastrados</label><input id="album-search" type="search" placeholder="Digite o nome do álbum salvo…" autocomplete="off"><div class="album-result"><label for="album-results">Álbuns encontrados</label><select id="album-results"><option value="">Selecione um álbum</option></select></div><p class="album-note" id="search-note" role="status" aria-live="polite">Digite o nome de um álbum salvo para selecioná-lo automaticamente.</p>
-<label for="album-target">Link ou ID do álbum existente</label><input id="album-target" placeholder="https://photos.google.com/album/AF1Qip..." autocomplete="off"><label for="album-label">Nome para encontrar o álbum na pesquisa (opcional)</label><input id="album-label" maxlength="150" placeholder="Ex.: Viagem, Família, Trabalho" autocomplete="off"><div class="actions"><button type="button" id="save-album" class="secondary" disabled>Salvar na pesquisa</button><a href="https://photos.google.com/albums" target="_blank" rel="noopener noreferrer">Ver meus álbuns no Google Fotos ↗</a></div><p class="album-note">Abra um álbum no Google Fotos, copie o endereço completo e cole acima. Os álbuns cadastrados ficam salvos neste navegador, mesmo após reiniciar o servidor.</p></div>
+<p id="catalog-status" class="album-note" role="status">Carregando álbuns salvos...</p><button type="button" id="album-register" class="secondary">+ Cadastrar outro álbum</button><div id="album-registration" hidden><label for="album-target">Link ou ID do álbum existente</label><input id="album-target" placeholder="https://photos.google.com/album/AF1Qip..." autocomplete="off"><label for="album-label">Nome do álbum para pesquisar depois</label><input id="album-label" maxlength="150" placeholder="Ex.: Viagem, Família, Trabalho" autocomplete="off"><div class="actions"><button type="button" id="save-album" disabled>Salvar álbum</button><button type="button" id="cancel-register" class="secondary">Cancelar</button><a href="https://photos.google.com/albums" target="_blank" rel="noopener noreferrer">Ver meus álbuns no Google Fotos ↗</a></div><p class="album-note">Abra um álbum no Google Fotos, copie o endereço completo e cole acima. O link será solicitado apenas no cadastro. Depois, selecione pelo nome.</p></div></div>
 <div id="new-panel" hidden><label for="new-album">Nome do novo álbum</label><input id="new-album" maxlength="150" placeholder="Ex.: Férias 2026" autocomplete="off"><p class="album-note">O álbum será criado no primeiro envio confirmado; os outros arquivos da fila irão para o mesmo álbum.</p></div>
 <p class="album-warning" id="album-validation" role="status" hidden></p></fieldset><p id="album-notice" class="album-warning" role="status" hidden></p><div id="drop" tabindex="0" role="button" aria-label="Selecionar arquivos"><div class="cloud">↑</div><strong>Arraste e solte fotos e vídeos</strong><p>ou escolha arquivos no seu dispositivo</p><button id="pick" type="button">Selecionar arquivos</button><input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mkv,.avi,.dng" multiple hidden><p>Até 4 GB por arquivo nesta versão.</p></div><div class="actions"><button id="send" disabled>Iniciar envio</button><button id="clear" class="secondary">Limpar seleção</button><span id="count" class="sub">Nenhum arquivo selecionado</span></div><p id="send-hint" class="album-note" role="status" aria-live="polite">Selecione pelo menos um arquivo.</p></section>
 <section class="card"><h2>Fila de arquivos</h2><div id="queue"><p>Nenhum arquivo selecionado.</p></div></section>
@@ -19,23 +19,59 @@ const $=id=>document.getElementById(id);
 let queue=[],running=false,ready=false,limit=4*1024*1024*1024;
 const labels={waiting:'Na fila',uploading:'Recebendo',sending:'Enviando ao Google',done:'Enviado',skipped:'Ignorado',partial:'Álbum não confirmado',error:'Falhou'};
 const keyPattern=/^AF1Qip[A-Za-z0-9_-]{4,300}$/;
-let catalog=[];
+let catalog=[],registerMode=false,catalogBusy=false;
 try{const data=JSON.parse(localStorage.getItem('galeria.albums.v1')||'[]');if(Array.isArray(data))catalog=data.filter(x=>x&&typeof x.key==='string'&&keyPattern.test(x.key)&&typeof x.label==='string'&&x.label.length<=150).slice(0,200);}catch{}
 function albumKey(value){value=value.trim();if(keyPattern.test(value))return value;try{const u=new URL(value);const m=u.pathname.match(/^\/(?:u\/\d+\/)?album\/(AF1Qip[A-Za-z0-9_-]{4,300})\/?$/);if(u.protocol==='https:'&&u.hostname==='photos.google.com'&&!u.username&&!u.password&&!u.port&&m)return m[1];}catch{}return '';}
 function validTitle(value){return value.length<=150&&!/[\u0000-\u001f\u007f]/.test(value);}
 function fold(value){return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
-function remember(key,label){
+function persistLocal(){try{localStorage.setItem('galeria.albums.v1',JSON.stringify(catalog.slice(0,200)));return true;}catch{return false;}}
+function mergeCatalog(rows){
+  if(!Array.isArray(rows))return;
+  const records=rows.filter(a=>a&&typeof a.key==='string'&&keyPattern.test(a.key)&&typeof a.label==='string'&&validTitle(a.label)&&a.label.trim());
+  catalog=[...new Map([...catalog,...records].map(a=>[a.key,a])).values()];
+  persistLocal();
+}
+async function writeCatalog(albums,overwrite){
+  const response=await fetch('/api/albums',{method:'POST',headers:{'Content-Type':'application/json','X-Album-Request':'1'},body:JSON.stringify({albums,overwrite})});
+  const data=await response.json();
+  if(!response.ok||!data.available)throw Error('Catálogo permanente indisponível.');
+  mergeCatalog(data.albums);
+}
+async function loadCatalog(){
+  $('catalog-status').textContent='Carregando álbuns salvos...';
+  try{
+    const data=await api('/api/albums');
+    if(!data.available)throw Error('Catálogo indisponível.');
+    // Migrate previous browser-only registrations once; never overwrite a
+    // newer server-side name with an older browser cache.
+    const remoteKeys=new Set(data.albums.map(a=>a.key));
+    const pending=catalog.filter(a=>!remoteKeys.has(a.key)&&validTitle(a.label)&&a.label.trim()).slice(0,200);
+    mergeCatalog(data.albums);
+    if(pending.length)await writeCatalog(pending,false);
+    $('catalog-status').textContent=catalog.length+' álbum(ns) disponível(is) no catálogo permanente.';
+  }catch{$('catalog-status').textContent='Catálogo do servidor indisponível. Mostrando os álbuns salvos neste navegador.';}
+  renderAlbums(!registerMode&&!!$('album-search').value.trim()&&!albumKey($('album-target').value));
+  draw();
+}
+async function remember(key,label){
   if(!keyPattern.test(key))return;
   const existing=catalog.find(a=>a.key===key);
   const name=label.trim()||existing?.label||'Álbum '+key.slice(0,14)+'…';
   if(!validTitle(name))return;
-  catalog=[{key,label:name},...catalog.filter(a=>a.key!==key)].slice(0,200);
-  let saved=false;
-  try{const data=JSON.stringify(catalog);localStorage.setItem('galeria.albums.v1',data);saved=localStorage.getItem('galeria.albums.v1')===data;}catch{}
+  catalog=[{key,label:name},...catalog.filter(a=>a.key!==key)];
+  const local=persistLocal();
   renderAlbums();
-  return saved;
+  try{
+    await writeCatalog([{key,label:name}],true);
+    $('catalog-status').textContent=catalog.length+' álbum(ns) salvo(s) no catálogo permanente.';
+    return 'server';
+  }catch{
+    $('catalog-status').textContent='Não foi possível sincronizar o catálogo com o servidor.';
+    return local?'local':'none';
+  }
 }
 function chooseAlbum(album){
+  registerMode=false;
   $('album-target').value=album?.key||'';
   $('album-label').value=album?.label||'';
   $('album-results').value=album?.key||'';
@@ -54,14 +90,14 @@ function renderAlbums(autoSelect=false){
   const selected=albumKey($('album-target').value);
   const chosen=matches.find(a=>a.key===selected);
   select.value=chosen?.key||'';
-  $('search-note').textContent=chosen?'Álbum selecionado: '+chosen.label+'. Não precisa colar o link novamente.':matches.length?matches.length+' álbum(ns) encontrado(s). Digite o nome completo ou selecione na lista.':q?'Nenhum álbum cadastrado com esse nome. Confira o nome ou cadastre pelo link.':'Nenhum álbum cadastrado neste navegador.';
+  $('search-note').textContent=chosen?'Álbum selecionado: '+chosen.label+'. Não precisa colar o link novamente.':matches.length?matches.length+' álbum(ns) encontrado(s). Digite o nome completo ou selecione na lista.':q?'Nenhum álbum salvo com esse nome. Confira o nome ou clique em Cadastrar outro álbum.':'Nenhum álbum disponível. Clique em Cadastrar outro álbum para começar.';
 }
 function destination(){
   const mode=$('album-mode').value;
   if(mode==='normal')return {mode};
   if(mode==='existing'){
     const target=albumKey($('album-target').value),label=$('album-label').value.trim();
-    if(!target||!validTitle(label))return null;
+    if(!target||!validTitle(label)||(registerMode&&!label))return null;
     return {mode,target,label:label||catalog.find(a=>a.key===target)?.label||''};
   }
   if(mode==='new'){
@@ -75,27 +111,40 @@ function updateDestination(){
   const mode=$('album-mode').value;
   $('existing-panel').hidden=mode!=='existing';
   $('new-panel').hidden=mode!=='new';
-  $('destination').disabled=running;
+  $('destination').disabled=running||catalogBusy;
+  $('album-registration').hidden=!registerMode;
+  $('album-register').hidden=registerMode;
+  $('album-search').disabled=registerMode||catalogBusy;
+  $('album-results').disabled=registerMode||catalogBusy;
   const dest=destination();
   const warning=$('album-validation');
   warning.hidden=!!dest;
-  warning.textContent=mode==='new'?'Informe um nome válido (não use AUTO ou um ID de álbum).':'Escolha um álbum cadastrado ou cole o link completo/ID AF1Qip.';
-  $('save-album').disabled=running||mode!=='existing'||!dest;
+  warning.textContent=mode==='new'?'Informe um nome válido (não use AUTO ou um ID de álbum).':registerMode?'Informe o link completo/ID AF1Qip e um nome.':'Selecione ou pesquise um álbum salvo.';
+  $('save-album').disabled=running||catalogBusy||mode!=='existing'||!registerMode||!dest;
+  $('album-register').disabled=catalogBusy;
+  $('cancel-register').disabled=catalogBusy;
   return dest;
 }
 function notice(message){$('album-notice').textContent=message;$('album-notice').hidden=!message;}
 $('album-mode').onchange=()=>{notice('');renderAlbums();draw();};
+$('album-register').onclick=()=>{chooseAlbum(null);registerMode=true;$('album-search').value='';notice('');renderAlbums();draw();$('album-target').focus();};
+$('cancel-register').onclick=()=>{chooseAlbum(null);notice('');renderAlbums();draw();};
 $('album-search').oninput=()=>{notice('');renderAlbums(true);draw();};
 $('album-search').onchange=$('album-search').oninput;
 $('album-results').onchange=()=>{const a=catalog.find(x=>x.key===$('album-results').value);chooseAlbum(a);renderAlbums();draw();};
 $('album-target').oninput=()=>{const a=catalog.find(x=>x.key===albumKey($('album-target').value));$('album-label').value=a?.label||'';renderAlbums();draw();};
 $('album-label').oninput=draw;
 $('new-album').oninput=draw;
-$('save-album').onclick=()=>{const a=destination();if(a?.mode==='existing'){const saved=remember(a.target,a.label);$('album-search').value='';renderAlbums();notice(saved?'Álbum salvo na pesquisa deste navegador.':'Álbum disponível nesta página, mas o navegador bloqueou o salvamento permanente.');draw();}};
+$('save-album').onclick=async()=>{const a=destination();if(a?.mode==='existing'&&registerMode&&!catalogBusy){
+  catalogBusy=true;draw();notice('Salvando álbum...');
+  const saved=await remember(a.target,a.label);
+  catalogBusy=false;$('album-search').value='';chooseAlbum({key:a.target,label:a.label});renderAlbums();
+  notice(saved==='server'?'Álbum salvo permanentemente. Agora basta pesquisar pelo nome, inclusive em outro dispositivo.':saved==='local'?'Álbum salvo neste navegador. A sincronização permanente falhou; tente salvar novamente mais tarde.':'Álbum disponível nesta página, mas não foi possível guardar o cadastro.');draw();
+}};
 function size(n){return n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB';}
 async function api(url){const r=await fetch(url,{cache:'no-store'});const a=await r.json();if(!r.ok)throw Error(a.error||'Erro do servidor');return a;}
 function row(item){const e=document.createElement('div');e.className='row';const title=document.createElement('div');const n=document.createElement('div');n.className='name';n.textContent=item.name;const s=document.createElement('div');s.className='sub';s.textContent=size(item.size)+(item.message?' · '+item.message:'');title.append(n,s);if(item.albumLabel){const d=document.createElement('div');d.className='sub';d.textContent='Destino: '+item.albumLabel;title.append(d);}if(typeof item.albumKey==='string'&&keyPattern.test(item.albumKey)){const a=document.createElement('a');a.className='album-link';a.href='https://photos.google.com/album/'+item.albumKey;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Abrir álbum ↗';title.append(a);}const badge=document.createElement('span');badge.className='badge '+item.state;badge.textContent=labels[item.state]||item.state;e.append(title,badge);if(item.state==='uploading'||item.state==='sending'){const p=document.createElement('progress');p.max=100;if(item.state==='uploading')p.value=item.progress||0;e.append(p);}return e;}
-function draw(){const box=$('queue');box.replaceChildren();if(!queue.length){const p=document.createElement('p');p.textContent='Nenhum arquivo selecionado.';box.append(p);}else queue.forEach(x=>box.append(row(x)));$('count').textContent=queue.length+' arquivo(s)';const dest=updateDestination();const waiting=queue.some(x=>x.state==='waiting');$('send').disabled=running||!waiting;$('send').textContent=running?'Enviando…':'Iniciar envio';$('send-hint').textContent=running?'Aguarde a confirmação do envio.':!waiting?'Selecione pelo menos um arquivo válido para enviar.':!dest?'Escolha um destino válido antes de enviar.':!ready?'Você pode tentar enviar. Se houver algum problema, a mensagem de erro aparecerá na fila.':'Tudo pronto. Clique em Iniciar envio.';$('clear').disabled=running;$('pick').disabled=running;}
+function draw(){const box=$('queue');box.replaceChildren();if(!queue.length){const p=document.createElement('p');p.textContent='Nenhum arquivo selecionado.';box.append(p);}else queue.forEach(x=>box.append(row(x)));$('count').textContent=queue.length+' arquivo(s)';const dest=updateDestination();const waiting=queue.some(x=>x.state==='waiting');$('send').disabled=running||catalogBusy||!waiting;$('send').textContent=running?'Enviando…':'Iniciar envio';$('send-hint').textContent=running?'Aguarde a confirmação do envio.':!waiting?'Selecione pelo menos um arquivo válido para enviar.':!dest?'Escolha um destino válido antes de enviar.':!ready?'Você pode tentar enviar. Se houver algum problema, a mensagem de erro aparecerá na fila.':'Tudo pronto. Clique em Iniciar envio.';$('clear').disabled=running;$('pick').disabled=running;}
 function add(files){if(running)return;for(const file of files){if(queue.some(x=>x.file.name===file.name&&x.file.size===file.size&&x.file.lastModified===file.lastModified))continue;queue.push({file,name:file.name,size:file.size,state:file.size>limit||!file.size?'error':'waiting',message:file.size>limit?'Arquivo acima do limite.':!file.size?'Arquivo vazio.':''});}draw();}
 async function refreshStatus(){try{const s=await api('/api/status');ready=!!(s.engine&&s.account&&!s.busy);if(Number.isFinite(s.maxBytes)&&s.maxBytes>0)limit=s.maxBytes;const el=$('status');el.classList.toggle('warn',!ready);el.textContent=!s.engine?'GoToHP não instalado no servidor.':!s.account?'GoToHP instalado. Falta configurar a conta no Render.':s.busy?(running?'Um arquivo está sendo processado.':'Outro envio em andamento.'): 'GoToHP e configuração disponíveis. Pronto para enviar.';}catch{$('status').textContent='Não foi possível verificar o servidor. Você ainda pode tentar iniciar o envio.';$('status').classList.add('warn');ready=false;}draw();}
 async function history(){try{const list=await api('/api/jobs');$('history').replaceChildren();if(list.length)list.forEach(item=>$('history').append(row(item)));else $('history').textContent='Nenhum envio nesta sessão.';}catch{$('history').textContent='Histórico indisponível.';}}
@@ -107,8 +156,8 @@ for(const name of ['dragenter','dragover'])$('drop').addEventListener(name,e=>{e
 $('clear').onclick=()=>{if(!running){queue=[];draw();}};
 $('send').onclick=async()=>{
   let dest=destination();
-  if(running||!queue.some(x=>x.state==='waiting'))return;
-  if(!dest){notice('Escolha o álbum existente ou informe o nome do novo álbum antes de enviar.');const mode=$('album-mode').value;if(mode==='existing')$('album-target').focus();else if(mode==='new')$('new-album').focus();return;}
+  if(running||catalogBusy||!queue.some(x=>x.state==='waiting'))return;
+  if(!dest){notice('Escolha um álbum salvo ou informe o nome do novo álbum antes de enviar.');const mode=$('album-mode').value;if(mode==='existing')$(registerMode?'album-target':'album-search').focus();else if(mode==='new')$('new-album').focus();return;}
   running=true;notice('');draw();
   try{
     for(const item of queue.filter(x=>x.state==='waiting')){
@@ -117,11 +166,11 @@ $('send').onclick=async()=>{
         const j=await sendFile(item,dest);item.state='sending';item.albumLabel=j.albumLabel;draw();
         const result=await poll(j.id);Object.assign(item,result);
         if(result.albumKey&&keyPattern.test(result.albumKey)){
-          const saved=remember(result.albumKey,dest.label||result.albumLabel||'');
+          const saved=await remember(result.albumKey,dest.label||result.albumLabel||'');
           if(dest.mode==='new'){
             dest={mode:'existing',target:result.albumKey,label:dest.label};
-            $('album-mode').value='existing';$('album-target').value=dest.target;$('album-label').value=dest.label;$('album-search').value='';renderAlbums();
-            notice('Álbum criado! Os próximos arquivos serão enviados para ele.'+(saved?'':' O navegador não permitiu salvar o cadastro para a próxima visita.'));
+            $('album-mode').value='existing';chooseAlbum({key:dest.target,label:dest.label});$('album-search').value='';renderAlbums();
+            notice('Álbum criado! Os próximos arquivos serão enviados para ele.'+(saved==='server'?'':saved==='local'?' Cadastro salvo apenas neste navegador.':' Não foi possível salvar o cadastro.'));
           }
         }
       }catch(e){item.state='error';item.message=e.message;if([401,403,409,503,507].includes(e.status)){// The server rejected the file before handing it to GoToHP.
@@ -136,5 +185,5 @@ $('send').onclick=async()=>{
     if(dest.mode==='new'&&queue.every(x=>x.state!=='waiting')&&!queue.some(x=>x.state==='error'||x.state==='partial'))notice('Nenhum novo álbum foi confirmado; os arquivos podem ter sido ignorados.');
   }finally{running=false;draw();void refreshStatus();}
 };
-renderAlbums();draw();refreshStatus();history();setInterval(()=>{if(!running){refreshStatus();history();}},8000);
+renderAlbums();draw();void loadCatalog();refreshStatus();history();setInterval(()=>{if(!running){refreshStatus();history();}},8000);
 </script></body></html>

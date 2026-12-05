@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const albumStore=require('./album-store');
 
 const password=process.env.APP_PASSWORD;
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
@@ -67,6 +68,27 @@ function parseAlbum(headers){
   }
   throw Error('Destino do envio inválido.');
 }
+async function catalogRequest(req,res){
+  if(req.method==='GET'){
+    try{return json(res,200,{available:albumStore.available(),albums:await albumStore.list()});}
+    catch{return json(res,503,{error:'Não foi possível carregar os álbuns salvos no servidor.'});}
+  }
+  if(!originHeader(req)||req.headers['x-album-request']!=='1')return json(res,403,{error:'Solicitação inválida.'});
+  if(!albumStore.available())return json(res,503,{error:'Catálogo permanente indisponível.'});
+  let total=0,parts=[];
+  try{
+    for await(const chunk of req){total+=chunk.length;if(total>256*1024)return json(res,413,{error:'Cadastro muito grande.'});parts.push(chunk);}
+    const body=JSON.parse(Buffer.concat(parts).toString('utf8'));
+    if(!Array.isArray(body.albums)||body.albums.length>200||typeof body.overwrite!=='boolean')throw Error();
+    const albums=new Map();
+    for(const a of body.albums){
+      if(!a||typeof a.key!=='string'||!albumKeyPattern.test(a.key)||typeof a.label!=='string'||!a.label.trim()||a.label.length>150||/[\u0000-\u001f\u007f]/.test(a.label))throw Error();
+      albums.set(a.key,{key:a.key,label:a.label.trim()});
+    }
+    try{return json(res,200,{available:true,albums:await albumStore.save([...albums.values()],body.overwrite)});}
+    catch{return json(res,503,{error:'Não foi possível salvar o álbum no servidor.'});}
+  }catch{return json(res,400,{error:'Cadastro de álbum inválido.'});}
+}
 function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null,albumMode:job.album.mode,albumLabel:job.album.label,albumKey:job.albumKey||null};}
 function runEngine(file,localConfig,album){
   return new Promise((resolve,reject)=>{
@@ -110,6 +132,10 @@ async function processJob(job,dir,file){
     await fsp.copyFile(config,localConfig);
     await fsp.chmod(localConfig,0o600);
     result=await runEngine(file,localConfig,job.album);
+    if(result.albumKey&&albumStore.available()){
+      try{await albumStore.save([{key:result.albumKey,label:job.album.label}],job.album.mode==='new');}
+      catch{console.warn('Não foi possível registrar o álbum do envio no catálogo.');}
+    }
   }catch(e){result={state:'error',message:e.message.startsWith('O GoToHP')||e.message.startsWith('Nenhum arquivo')||e.message.startsWith('Tempo máximo')?e.message:'Falha ao enviar. Verifique a configuração e tente novamente.'};}
   finally{await fsp.rm(dir,{recursive:true,force:true}).catch(()=>{});Object.assign(job,result);job.finishedAt=new Date().toISOString();busy=false;}
 }
@@ -161,6 +187,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     if(req.method==='GET'&&url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'index.html')));}
     if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,readiness());
+    if(['GET','POST'].includes(req.method)&&url.pathname==='/api/albums')return await catalogRequest(req,res);
     if(req.method==='GET'&&url.pathname==='/api/jobs')return json(res,200,[...jobs.values()].map(view).reverse());
     if(req.method==='GET'&&url.pathname.startsWith('/api/jobs/')){const job=jobs.get(url.pathname.slice(10));return job?json(res,200,view(job)):json(res,404,{error:'Envio não encontrado (o servidor pode ter reiniciado).'});}
     if(req.method==='POST'&&url.pathname==='/api/upload')return await upload(req,res);
@@ -168,4 +195,7 @@ const server=http.createServer(async(req,res)=>{
   }catch{if(!res.headersSent&&!res.destroyed)json(res,500,{error:'Erro interno do servidor.'});}
 });
 server.requestTimeout=90*60*1000;
-server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('Minha Galeria iniciada.'));
+server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
+  console.log('Minha Galeria iniciada.');
+  if(albumStore.available())albumStore.list().then(()=>console.log('Catálogo permanente de álbuns conectado.'),()=>console.warn('Catálogo permanente de álbuns indisponível.'));
+});

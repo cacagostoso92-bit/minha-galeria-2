@@ -16,7 +16,11 @@ Interface web própria para o GoToHP original ([xob0t/gotohp](https://github.com
 - **Upload normal:** envia à biblioteca sem álbum.
 - **Álbum existente:** escolha um álbum cadastrado por nome ou informe o link completo `https://photos.google.com/album/AF1Qip...` (também aceita `/u/N/album/...`) ou o identificador AF1Qip. O nome opcional é usado para pesquisar e cadastrar. Links curtos ou compartilhados não são resolvidos automaticamente.
 - **Novo álbum:** crie um álbum com o nome escolhido no primeiro upload confirmado; os próximos arquivos reutilizam o ID retornado pelo GoToHP, evitando criar um álbum por arquivo.
-- A pesquisa filtra até 200 álbuns salvos neste navegador (criados ou cadastrados pelo link), não consulta todos os álbuns da conta Google. O GoToHP v0.11.0 não oferece essa listagem. Em falha de inclusão, verifique o Google Fotos antes de reenviar.
+- A pesquisa consulta o catálogo privado no banco configurado por `GALERIA_DATABASE_URL`. Os álbuns cadastrados anteriormente no navegador são migrados ao abrir a página. A pesquisa não consulta todos os álbuns da conta Google. O GoToHP v0.11.0 não oferece essa listagem. Em falha de inclusão, verifique o Google Fotos antes de reenviar.
+
+## Catálogo de álbuns
+
+Execute `albums.sql` no banco PostgreSQL privado e configure `GALERIA_DATABASE_URL` nas variáveis de ambiente do servidor, nunca no GitHub. O catálogo contém apenas nome e identificador dos álbuns. O navegador mantém uma cópia local de até 200 cadastros para quando o banco estiver indisponível.
 
 ## Desenvolvimento
 

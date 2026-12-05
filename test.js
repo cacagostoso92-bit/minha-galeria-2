@@ -19,6 +19,10 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   let health;for(let i=0;i<40;i++){try{health=await fetch(base+'/healthz');break;}catch{await pause(100);}}
   assert.equal(health.status,200);
   assert.equal((await fetch(base+'/')).status,401);
+  assert.equal((await fetch(base+'/api/albums')).status,401);
+  const catalog=await fetch(base+'/api/albums',{headers:{Authorization:auth}}).then(r=>r.json());
+  assert.equal(catalog.available,false);
+  assert.equal((await fetch(base+'/api/albums',{method:'POST',headers:{Authorization:auth},body:'{}'})).status,403);
   const status=await fetch(base+'/api/status',{headers:{Authorization:auth}}).then(r=>r.json());assert.equal(status.engine,true);assert.equal(status.account,true);assert.equal(status.maxBytes,4*1024*1024*1024);
   const hugeStatus=await new Promise((resolve,reject)=>{
     const request=require('node:http').request(base+'/api/upload',{method:'POST',headers:{Authorization:auth,'X-Upload-Request':'1','X-File-Name':'video.mp4','Content-Length':String(4*1024*1024*1024+1)}},response=>{response.resume();response.on('end',()=>{resolve(response.statusCode);request.destroy();});});
@@ -108,12 +112,12 @@ test('upload button works when readiness request fails; invalid destination and 
 });
 
 
-test('saved album can be found by name after a page reload without re-entering its link',async()=>{
+test('saved albums migrate to the server, reload on a new browser and require no link',async()=>{
   const vm=require('node:vm');
   const html=await fs.readFile(path.join(__dirname,'index.html'),'utf8');
   const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const data=new Map();
-  let blocked=false;
+  const remote=new Map();
+  let blocked=false,offline=false;
   class Element {
     constructor(){this.value='';this.disabled=false;this.children=[];this.classList={toggle(){},add(){},remove(){}};}
     append(...children){this.children.push(...children);}
@@ -122,51 +126,71 @@ test('saved album can be found by name after a page reload without re-entering i
     addEventListener(){}
     focus(){}
   }
-  const localStorage={getItem(key){return data.get(key)||null;},setItem(key,value){if(blocked)throw Error('storage blocked');data.set(key,value);}};
-  const makePage=()=>{
+  const makePage=async(data=new Map())=>{
     const nodes=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
     const e=id=>nodes.get(id);
     e('album-mode').value='normal';
+    const localStorage={getItem(key){return data.get(key)||null;},setItem(key,value){if(blocked)throw Error('storage blocked');data.set(key,value);}};
     const context=vm.createContext({
       document:{getElementById:e,createElement:()=>new Element()},
       Option:class {constructor(label,value){this.label=label;this.value=value;}},
       localStorage,URL,
-      fetch:async url=>({ok:true,json:async()=>url==='/api/status'?{engine:true,account:true,busy:false,maxBytes:4*1024*1024*1024}:[]}),
+      fetch:async (url,opts)=>{
+        if(url==='/api/albums'){
+          if(offline)throw Error('offline');
+          if(opts?.method==='POST'){
+            const {albums,overwrite}=JSON.parse(opts.body);
+            for(const a of albums){if(overwrite||!remote.has(a.key))remote.set(a.key,a);}
+          }
+          return {ok:true,json:async()=>({available:true,albums:[...remote.values()]})};
+        }
+        return {ok:true,json:async()=>url==='/api/status'?{engine:true,account:true,busy:false,maxBytes:4*1024*1024*1024}:[]};
+      },
       setInterval(){},
     });
     vm.runInContext(script,context);
+    await new Promise(r=>setImmediate(r));
     e('album-mode').value='existing';e('album-mode').onchange();
     return {e,dest:()=>vm.runInContext('destination()',context)};
   };
-  const id='AF1Qip_filmesAlbum123';
-  let page=makePage();
+  const id='AF1Qip_filmesAlbum123',old='AF1Qip_oldAlbum123';
+  let page=await makePage(new Map([['galeria.albums.v1',JSON.stringify([{key:old,label:'Antigo'}])]]));
+  assert.equal(remote.get(old).label,'Antigo');
+  assert.equal(page.e('album-registration').hidden,true);
+  page.e('album-register').onclick();
+  assert.equal(page.e('album-registration').hidden,false);
   page.e('album-target').value='https://photos.google.com/u/1/album/'+id;page.e('album-target').oninput();
   page.e('album-label').value='Filmes';page.e('album-label').oninput();
-  page.e('save-album').onclick();
-  assert.match(page.e('album-notice').textContent,/Álbum salvo/);
-  assert.equal(JSON.parse(data.get('galeria.albums.v1'))[0].key,id);
-  // New JS execution and fresh DOM simulate a full reload.
-  page=makePage();
-  assert.equal(page.e('album-target').value,'');
+  await page.e('save-album').onclick();
+  assert.match(page.e('album-notice').textContent,/salvo permanentemente/);
+  assert.equal(remote.get(id).label,'Filmes');
+  assert.equal(page.e('album-registration').hidden,true);
+  // A completely new browser, including blocked local storage, sees the server catalog.
+  blocked=true;
+  page=await makePage();
   page.e('album-search').value='filmes';page.e('album-search').oninput();
   assert.equal(page.dest().target,id);
   assert.equal(page.e('album-results').value,id);
   assert.equal(page.e('album-validation').hidden,true);
+  assert.equal(page.e('album-registration').hidden,true);
   assert.match(page.e('search-note').textContent,/Não precisa colar/);
   page.e('album-search').value='outro';page.e('album-search').oninput();
   assert.equal(page.dest(),null);
-  assert.equal(page.e('album-target').value,'');
-  // Duplicated names must not cause an automatic upload to the wrong album.
+  assert.equal(page.e('album-registration').hidden,true);
+  // Duplicate titles must be disambiguated rather than silently selecting an album.
   const duplicate='AF1Qip_filmesOutro123';
+  page.e('album-register').onclick();
   page.e('album-target').value=duplicate;page.e('album-target').oninput();
-  page.e('album-label').value='Filmes';page.e('save-album').onclick();
-  page=makePage();
+  page.e('album-label').value='Filmes';await page.e('save-album').onclick();
+  page=await makePage();
   page.e('album-search').value='filmes';page.e('album-search').oninput();
   assert.equal(page.dest(),null);
   page.e('album-results').value=duplicate;page.e('album-results').onchange();
   assert.equal(page.dest().target,duplicate);
-  blocked=true;
+  assert.equal(page.e('album-registration').hidden,true);
+  offline=true;
+  page.e('album-register').onclick();
   page.e('album-target').value='AF1Qip_novoAlbum789';page.e('album-target').oninput();
-  page.e('album-label').value='Outro';page.e('save-album').onclick();
-  assert.match(page.e('album-notice').textContent,/bloqueou o salvamento/);
+  page.e('album-label').value='Outro';await page.e('save-album').onclick();
+  assert.match(page.e('album-notice').textContent,/não foi possível guardar/);
 });
