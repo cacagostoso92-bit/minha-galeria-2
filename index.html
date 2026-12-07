@@ -23,7 +23,7 @@
 .video-buttons button{padding:8px 12px;color:#fff;background:#ffffff20}
 .video-buttons select{font:inherit;border-radius:8px;padding:7px 8px;color:#fff;background:#3f3656;border:1px solid #ffffff35}
 .video-buttons select option{background:#332a4b;color:#fff}
-.video-buttons .quality-wrap{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px}
+.video-buttons .volume-wrap{display:flex;align-items:center;gap:5px}.video-buttons .volume-wrap input{width:82px;accent-color:#b6a0ff;cursor:pointer}.media-modal #viewer-content video{cursor:pointer}.video-buttons .quality-wrap{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px}
 .video-resolution{font-size:12px;color:#dad2f0}
 .media-modal .player-note{min-height:1em}
 @media(max-width:660px){.video-controls{padding:10px;gap:8px}.video-timeline{gap:7px;font-size:12px}.video-buttons{gap:6px}.video-buttons button{padding:7px 9px;font-size:12px}.video-buttons .quality-wrap{margin-left:0}.video-buttons select{max-width:180px}.video-resolution{font-size:11px}}
@@ -61,7 +61,7 @@
 <div id="viewer-modal" class="media-modal" role="dialog" aria-modal="true" aria-label="Visualização da mídia" hidden><div class="modal-bar"><button id="viewer-close" type="button">✕ Fechar</button><a id="viewer-original" target="_blank" rel="noopener noreferrer">Abrir original ↗</a></div><div id="viewer-content"></div>
 <div id="video-controls" class="video-controls" hidden>
   <div class="video-timeline"><span id="video-elapsed">0:00</span><input id="video-seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Linha do tempo do vídeo" disabled><span id="video-duration">--:--</span></div>
-  <div class="video-buttons"><button id="video-play" type="button" aria-label="Reproduzir ou pausar">▶ Reproduzir</button><button id="video-backward" type="button" aria-label="Voltar 10 segundos">↶ 10 s</button><button id="video-forward" type="button" aria-label="Avançar 10 segundos">10 s ↷</button><button id="video-fullscreen" type="button">Tela cheia</button><label class="quality-wrap" for="video-quality">Qualidade <select id="video-quality"><option value="auto">Automática</option><option value="1080">1080p (se disponível)</option><option value="720">720p (se disponível)</option><option value="360">360p (se disponível)</option><option value="original">Original</option></select></label><span id="video-resolution" class="video-resolution" role="status"></span></div>
+  <div class="video-buttons"><button id="video-play" type="button" aria-label="Reproduzir ou pausar">▶ Reproduzir</button><button id="video-backward" type="button" aria-label="Voltar 10 segundos">↶ 10 s</button><button id="video-forward" type="button" aria-label="Avançar 10 segundos">10 s ↷</button><div class="volume-wrap"><button id="video-mute" type="button" aria-label="Silenciar vídeo" aria-pressed="false">Som</button><input id="video-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume do vídeo"></div><button id="video-fullscreen" type="button">Tela cheia</button><label class="quality-wrap" for="video-quality">Qualidade <select id="video-quality"><option value="auto">Automática</option><option value="1080">1080p (se disponível)</option><option value="720">720p (se disponível)</option><option value="360">360p (se disponível)</option><option value="original">Original</option></select></label><span id="video-resolution" class="video-resolution" role="status"></span></div>
 </div><p id="viewer-player-note" class="player-note" role="status"></p></div>
 <section id="upload-page" hidden>
   <div class="page-head"><div><div class="eyebrow">Importar fotos e vídeos</div><h1>Enviar arquivos</h1><p>Escolha o destino e adicione seus arquivos à fila.</p></div></div>
@@ -217,6 +217,9 @@ function syncVideo(){
   if(!p.dragging)slider.value=String(valid?Math.min(time,duration):0);
   $('video-backward').disabled=slider.disabled;$('video-forward').disabled=slider.disabled;
   $('video-play').textContent=v.paused===false&&!v.ended?'❚❚ Pausar':'▶ Reproduzir';
+  const mute=$('video-mute'),silent=!!v.muted||v.volume===0;
+  mute.textContent=silent?'Sem som':'Som';mute.setAttribute?.('aria-label',silent?'Ativar som do vídeo':'Silenciar vídeo');mute.setAttribute?.('aria-pressed',String(silent));
+  $('video-volume').value=String(v.muted?0:(v.volume??1));
 }
 function seekVideo(time){
   const p=player,v=p?.node;if(!v||p.loading||!Number.isFinite(v.duration)||v.duration<=0)return;
@@ -251,10 +254,15 @@ function loadVideoChoice(choice,restore,autoPlay=false){
     clearTimeout(p.timer);stopVideo(p.node);
     const node=document.createElement('video');
     p.node=node;
-    node.controls=true;node.preload='metadata';node.playsInline=true;node.poster=p.item.thumb;node.referrerPolicy='no-referrer';
+    node.controls=false;node.preload='metadata';node.playsInline=true;node.poster=p.item.thumb;node.referrerPolicy='no-referrer';
     node.volume=restore.volume;node.muted=restore.muted;
     let settled=false;
     const current=()=>player===p&&p.generation===generation&&p.node===node;
+    node.onclick=()=>{if(current()&&!node.controls)togglePlayback();};
+    // Native-only fullscreen (iOS) needs its own controls, but never show
+    // them alongside our controls in the ordinary viewer.
+    node.addEventListener?.('webkitbeginfullscreen',()=>{if(current())node.controls=true;});
+    node.addEventListener?.('webkitendfullscreen',()=>{node.controls=false;});
     const fail=()=>{
       if(!current()||settled)return;settled=true;clearTimeout(p.timer);
       if(i+1<sequence.length){attempt(i+1,fallback);return;}
@@ -293,7 +301,7 @@ function loadVideoChoice(choice,restore,autoPlay=false){
       restore.time=position;restore.playing=node.paused===false||restore.playing;
       settled=false;p.loading=true;fail();
     };
-    for(const event of ['timeupdate','durationchange','play','pause','ended','seeked','progress','canplay'])node['on'+event]=()=>{if(current())syncVideo();};
+    for(const event of ['timeupdate','durationchange','play','pause','ended','seeked','progress','canplay','volumechange'])node['on'+event]=()=>{if(current())syncVideo();};
     $('viewer-content').replaceChildren(node);
     node.src=candidate.url;
     p.timer=setTimeout(fail,18000);
@@ -320,7 +328,10 @@ function showMedia(item){
     node.src=item.src;$('viewer-content').append(node);
   }
 }
-$('video-play').onclick=()=>{const v=player?.node;if(v){if(v.paused===false&&!v.ended)v.pause?.();else playVideo(v);}};
+function togglePlayback(){const v=player?.node;if(v){if(v.paused===false&&!v.ended)v.pause?.();else playVideo(v);}}
+$('video-play').onclick=togglePlayback;
+$('video-mute').onclick=()=>{const p=player,v=p?.node;if(!v)return;v.muted=!(v.muted||v.volume===0);if(!v.muted&&v.volume===0)v.volume=1;if(p.loading&&p.restore){p.restore.volume=v.volume;p.restore.muted=v.muted;}syncVideo();};
+$('video-volume').oninput=()=>{const p=player,v=p?.node;if(!v)return;const volume=Math.max(0,Math.min(1,Number($('video-volume').value)));if(!Number.isFinite(volume))return;try{v.volume=volume;v.muted=volume===0;}catch{}if(p.loading&&p.restore){p.restore.volume=v.volume;p.restore.muted=v.muted;}syncVideo();};
 $('video-backward').onclick=()=>seekVideo((Number(player?.node?.currentTime)||0)-10);
 $('video-forward').onclick=()=>seekVideo((Number(player?.node?.currentTime)||0)+10);
 $('video-seek').oninput=()=>{if(player){player.dragging=true;$('video-elapsed').textContent=prettyTime(Number($('video-seek').value));}};
@@ -329,8 +340,12 @@ $('video-quality').onchange=()=>{const choice=$('video-quality').value;if(player
 $('video-fullscreen').onclick=()=>{
   const modal=$('viewer-modal'),v=player?.node;if(!v)return;
   if(document.fullscreenElement){document.exitFullscreen?.();return;}
-  if(modal.requestFullscreen){modal.requestFullscreen().catch(()=>v.webkitEnterFullscreen?.());}
-  else v.webkitEnterFullscreen?.();
+  const nativeFullscreen=()=>{
+    if(!v.webkitEnterFullscreen){$('viewer-player-note').textContent='Tela cheia não disponível neste navegador.';return;}
+    try{v.controls=true;v.webkitEnterFullscreen();}catch{v.controls=false;}
+  };
+  if(modal.requestFullscreen){modal.requestFullscreen().catch(nativeFullscreen);}
+  else nativeFullscreen();
 };
 function drawMedia(items,append){
   if(!append){$('viewer-grid').replaceChildren();viewerSeen=new Set();}
@@ -522,4 +537,5 @@ $('send').onclick=async()=>{
 };
 showPage('albums');renderAlbums();draw();void loadCatalog();refreshStatus();history();setInterval(()=>{if(!running){refreshStatus();history();}},8000);
 </script></body></html>
+
 
