@@ -153,7 +153,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
         }
         return {ok:true,json:async()=>url==='/api/status'?{engine:true,account:true,busy:false,maxBytes:4*1024*1024*1024}:[]};
       },
-      setInterval(){},
+      setTimeout(){return 1;},clearTimeout(){},setInterval(){},
     });
     vm.runInContext(script,context);
     await new Promise(r=>setImmediate(r));
@@ -190,10 +190,32 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.equal(page.e('viewer-config').hidden,true);
   assert.equal(page.e('viewer-grid').children.length,1);
   page.e('viewer-grid').children[0].onclick();
-  assert.equal(page.e('viewer-content').children[0].controls,true);
+  const video=page.e('viewer-content').children[0];
+  assert.equal(video.controls,true);
+  assert.match(video.src,/=m22$/);
+  assert.equal(page.e('video-controls').hidden,false);
+  video.duration=150;video.currentTime=0;video.videoWidth=1280;video.videoHeight=720;video.paused=true;
+  video.onloadedmetadata();
+  assert.equal(page.e('video-seek').disabled,false);
+  assert.equal(page.e('video-duration').textContent,'2:30');
+  page.e('video-seek').value='45';page.e('video-seek').oninput();page.e('video-seek').onchange();
+  assert.equal(video.currentTime,45);
+  page.e('video-forward').onclick();assert.equal(video.currentTime,55);
+  page.e('video-quality').value='1080';page.e('video-quality').onchange();
+  let hd=page.e('viewer-content').children[0];assert.match(hd.src,/=m37$/);
+  hd.duration=150;hd.currentTime=0;hd.videoWidth=1920;hd.videoHeight=1080;hd.paused=true;hd.onloadedmetadata();
+  assert.equal(hd.currentTime,55);
+  assert.match(page.e('video-resolution').textContent,/1920 × 1080/);
+  page.e('video-quality').value='360';page.e('video-quality').onchange();
+  const low=page.e('viewer-content').children[0];assert.match(low.src,/=m18$/);low.onerror();
+  hd=page.e('viewer-content').children[0];assert.match(hd.src,/=m37$/);hd.duration=150;hd.currentTime=0;hd.paused=true;hd.onloadedmetadata();
+  assert.equal(hd.currentTime,55);assert.equal(page.e('video-quality').value,'1080');
+  assert.match(page.e('viewer-player-note').textContent,/indisponível/);
+
   assert.equal(page.e('viewer-modal').hidden,false);
   page.e('viewer-close').onclick();
   assert.equal(page.e('viewer-modal').hidden,true);
+  assert.equal(page.e('video-controls').hidden,true);
   page.e('viewer-back').onclick();
   actions.children[0].onclick();
   assert.equal(page.e('upload-page').hidden,false);
@@ -266,3 +288,4 @@ test('shared album viewer validates redirects, identifies video metadata and pag
   await assert.rejects(()=>firstPage(id,short,async()=>new Response(null,{status:302,headers:{location:'http://127.0.0.1/'}})));
   await assert.rejects(()=>firstPage(id,url,async()=>new Response('<html>Access denied</html>')));
 });
+

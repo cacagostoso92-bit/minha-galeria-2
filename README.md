@@ -29,3 +29,6 @@ Execute `albums.sql` no banco PostgreSQL privado e configure `GALERIA_DATABASE_U
 ## Visualização de álbuns
 
 Abra um álbum na galeria e selecione **Ver fotos e vídeos**. Na primeira vez, salve o link de compartilhamento já existente (`photos.app.goo.gl` ou `photos.google.com/share/...?...key=...`) do mesmo álbum. O link fica no catálogo autenticado, não sendo necessário colá-lo novamente. O visualizador é somente leitura e não altera permissões; quem tiver o link compartilhado pode abrir o álbum. O ID privado de upload continua independente do link de visualização. O visualizador não lê álbuns privados sem link compartilhado e não usa cookies ou credenciais da conta. Consulta a interface web não oficial do Google Fotos, sujeita a mudanças, e usa URLs de mídia diretamente no navegador para não armazenar os arquivos no Render. Vídeos dependem do formato e disponibilidade de reprodução no navegador.
+
+
+O player de vídeos tem barra de tempo própria, botões de ±10 segundos, tela cheia e escolha de resolução (360p, 720p, 1080p ou original quando fornecidos pelo Google). As versões são tentadas diretamente no navegador; se uma qualidade falhar, o player tenta recuperar a anterior e mantém a posição quando o vídeo permite busca. A resolução exibida vem dos metadados reais do vídeo, e não apenas do nome da opção. Não ocupa espaço no Render.
