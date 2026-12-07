@@ -27,6 +27,16 @@
 .video-resolution{font-size:12px;color:#dad2f0}
 .media-modal .player-note{min-height:1em}
 @media(max-width:660px){.video-controls{padding:10px;gap:8px}.video-timeline{gap:7px;font-size:12px}.video-buttons{gap:6px}.video-buttons button{padding:7px 9px;font-size:12px}.video-buttons .quality-wrap{margin-left:0}.video-buttons select{max-width:180px}.video-resolution{font-size:11px}}
+
+.media-modal.player-fullscreen,.media-modal:fullscreen{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;gap:0;background:#000;overflow:hidden}
+.media-modal.player-fullscreen #viewer-content,.media-modal:fullscreen #viewer-content{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;min-height:0;flex:none;margin:0;padding:0}
+.media-modal.player-fullscreen #viewer-content video,.media-modal:fullscreen #viewer-content video{display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;background:#000}
+.media-modal.player-fullscreen .modal-bar,.media-modal:fullscreen .modal-bar{position:absolute;inset:0 0 auto;width:100%;max-width:none;box-sizing:border-box;padding:16px 22px 26px;z-index:3;background:linear-gradient(#000b,transparent);transition:opacity .2s}
+.media-modal.player-fullscreen .video-controls,.media-modal:fullscreen .video-controls{position:absolute;inset:auto 0 0;width:100%;max-width:none;border:0;border-radius:0;padding:26px 24px 20px;z-index:3;background:linear-gradient(transparent,#000b 35%,#000e);transition:opacity .2s}
+.media-modal.player-fullscreen .player-note,.media-modal:fullscreen .player-note{position:absolute;inset:70px 16px auto;z-index:2;max-width:none;pointer-events:none;text-shadow:0 1px 5px #000}
+.media-modal.player-fullscreen.controls-hidden .modal-bar,.media-modal.player-fullscreen.controls-hidden .video-controls{opacity:0;pointer-events:none}
+.media-modal.player-fullscreen.controls-hidden #viewer-content video{cursor:none}
+@media(max-width:660px){.media-modal.player-fullscreen .modal-bar,.media-modal:fullscreen .modal-bar{padding:10px 13px 18px}.media-modal.player-fullscreen .video-controls,.media-modal:fullscreen .video-controls{padding:20px 12px 12px}.media-modal.player-fullscreen .player-note,.media-modal:fullscreen .player-note{inset:52px 12px auto}}
 </style></head>
 <body><div class="shell">
 <aside class="sidebar">
@@ -191,6 +201,31 @@ function renderAlbumCards(){
 }
 let viewerAlbum=null,viewerVersion=0,viewerNext=null,viewerSeen=new Set(),viewerBusy=false;
 let player=null;
+let playerFullscreen=false,fullscreenFallback=false,fullscreenPending=false,fullscreenControlsTimer=null;
+function revealFullscreenControls(){
+  const modal=$('viewer-modal');
+  clearTimeout(fullscreenControlsTimer);modal.classList.remove('controls-hidden');
+  if(!playerFullscreen||!player?.node||player.node.paused!==false||player.node.ended||player.loading)return;
+  fullscreenControlsTimer=setTimeout(()=>{
+    if(playerFullscreen&&player?.node?.paused===false&&!player.node.ended&&!player.loading&&!$('video-controls').matches?.(':hover')&&!modal.querySelector?.(':focus-visible'))modal.classList.add('controls-hidden');
+  },3000);
+}
+function setPlayerFullscreen(active){
+  playerFullscreen=active;
+  $('viewer-modal').classList.toggle('player-fullscreen',active);
+  $('video-fullscreen').textContent=active?'Sair da tela cheia':'Tela cheia';
+  $('video-fullscreen').setAttribute?.('aria-pressed',String(active));
+  revealFullscreenControls();
+}
+function leavePlayerFullscreen(){
+  fullscreenFallback=false;fullscreenPending=false;setPlayerFullscreen(false);
+  if(document.fullscreenElement===$('viewer-modal'))document.exitFullscreen?.().catch(()=>{});
+}
+document.addEventListener?.('fullscreenchange',()=>{
+  if(document.fullscreenElement===$('viewer-modal')){fullscreenFallback=false;setPlayerFullscreen(true);}
+  else if(playerFullscreen&&!fullscreenFallback&&!fullscreenPending)setPlayerFullscreen(false);
+});
+
 function prettyTime(seconds){
   if(!Number.isFinite(seconds)||seconds<0)return '--:--';
   const n=Math.floor(seconds),h=Math.floor(n/3600),m=Math.floor(n%3600/60),sec=String(n%60).padStart(2,'0');
@@ -202,7 +237,7 @@ function stopVideo(node){
 }
 function closeMedia(){
   if(player){const old=player;player=null;clearTimeout(old.timer);stopVideo(old.node);}
-  if(document.fullscreenElement===$('viewer-modal'))document.exitFullscreen?.().catch(()=>{});
+  leavePlayerFullscreen();
   $('video-controls').hidden=true;
   $('viewer-content').replaceChildren();
   $('viewer-modal').hidden=true;
@@ -242,7 +277,7 @@ function loadVideoChoice(choice,restore,autoPlay=false){
   else if(choice==='original')sequence=[p.sources.original,p.sources.standard];
   else sequence=[p.sources[choice]];
   sequence=sequence.filter((a,i,all)=>a&&all.findIndex(x=>x?.url===a.url)===i);
-  p.choice=choice;p.restore=restore;p.loading=true;
+  p.choice=choice;p.restore=restore;p.loading=true;revealFullscreenControls();
   $('video-quality').value=choice;
   $('video-resolution').textContent='Carregando…';
   $('viewer-player-note').textContent='Carregando a versão do vídeo…';
@@ -258,7 +293,10 @@ function loadVideoChoice(choice,restore,autoPlay=false){
     node.volume=restore.volume;node.muted=restore.muted;
     let settled=false;
     const current=()=>player===p&&p.generation===generation&&p.node===node;
-    node.onclick=()=>{if(current()&&!node.controls)togglePlayback();};
+    node.onclick=()=>{if(current()&&!node.controls){
+      if(playerFullscreen&&$('viewer-modal').classList.contains?.('controls-hidden')){revealFullscreenControls();return;}
+      togglePlayback();revealFullscreenControls();
+    }};
     // Native-only fullscreen (iOS) needs its own controls, but never show
     // them alongside our controls in the ordinary viewer.
     node.addEventListener?.('webkitbeginfullscreen',()=>{if(current())node.controls=true;});
@@ -301,7 +339,7 @@ function loadVideoChoice(choice,restore,autoPlay=false){
       restore.time=position;restore.playing=node.paused===false||restore.playing;
       settled=false;p.loading=true;fail();
     };
-    for(const event of ['timeupdate','durationchange','play','pause','ended','seeked','progress','canplay','volumechange'])node['on'+event]=()=>{if(current())syncVideo();};
+    for(const event of ['timeupdate','durationchange','play','pause','ended','seeked','progress','canplay','volumechange'])node['on'+event]=()=>{if(current()){syncVideo();if(['play','pause','ended'].includes(event))revealFullscreenControls();}};
     $('viewer-content').replaceChildren(node);
     node.src=candidate.url;
     p.timer=setTimeout(fail,18000);
@@ -337,16 +375,28 @@ $('video-forward').onclick=()=>seekVideo((Number(player?.node?.currentTime)||0)+
 $('video-seek').oninput=()=>{if(player){player.dragging=true;$('video-elapsed').textContent=prettyTime(Number($('video-seek').value));}};
 $('video-seek').onchange=()=>{if(player){player.dragging=false;seekVideo(Number($('video-seek').value));}};
 $('video-quality').onchange=()=>{const choice=$('video-quality').value;if(player&&['auto','1080','720','360','original'].includes(choice))loadVideoChoice(choice);};
-$('video-fullscreen').onclick=()=>{
+$('video-fullscreen').onclick=async()=>{
   const modal=$('viewer-modal'),v=player?.node;if(!v)return;
-  if(document.fullscreenElement){document.exitFullscreen?.();return;}
+  if(playerFullscreen||document.fullscreenElement===modal){leavePlayerFullscreen();return;}
   const nativeFullscreen=()=>{
-    if(!v.webkitEnterFullscreen){$('viewer-player-note').textContent='Tela cheia não disponível neste navegador.';return;}
-    try{v.controls=true;v.webkitEnterFullscreen();}catch{v.controls=false;}
+    if(!v.webkitEnterFullscreen)return false;
+    try{v.controls=true;v.webkitEnterFullscreen();return true;}catch{v.controls=false;return false;}
   };
-  if(modal.requestFullscreen){modal.requestFullscreen().catch(nativeFullscreen);}
-  else nativeFullscreen();
+  if(modal.requestFullscreen){
+    fullscreenPending=true;setPlayerFullscreen(true);
+    try{await modal.requestFullscreen();if(!player||modal.hidden){leavePlayerFullscreen();return;}fullscreenFallback=false;}
+    catch{
+      if(!player||modal.hidden){leavePlayerFullscreen();return;}
+      if(nativeFullscreen())setPlayerFullscreen(false);
+      else{fullscreenFallback=true;setPlayerFullscreen(true);$('viewer-player-note').textContent='Modo ampliado: o navegador não liberou tela cheia.';}
+    }finally{fullscreenPending=false;}
+  }else if(!nativeFullscreen()){
+    fullscreenFallback=true;setPlayerFullscreen(true);
+  }
 };
+$('viewer-modal').onpointermove=()=>{if(playerFullscreen)revealFullscreenControls();};
+$('viewer-modal').onfocusin=()=>{if(playerFullscreen)revealFullscreenControls();};
+$('video-controls').onpointerleave=()=>{if(playerFullscreen)revealFullscreenControls();};
 function drawMedia(items,append){
   if(!append){$('viewer-grid').replaceChildren();viewerSeen=new Set();}
   for(const item of items||[]){
@@ -402,7 +452,13 @@ $('viewer-refresh').onclick=()=>getViewer();
 $('viewer-more').onclick=()=>getViewer({more:true});
 $('viewer-close').onclick=closeMedia;
 $('viewer-modal').onclick=e=>{if(e.target===$('viewer-modal'))closeMedia();};
-document.addEventListener?.('keydown',e=>{if(e.key==='Escape'&&!$('viewer-modal').hidden)closeMedia();});
+document.addEventListener?.('keydown',e=>{
+  if($('viewer-modal').hidden)return;
+  if(e.key==='Escape'){
+    if(playerFullscreen||document.fullscreenElement===$('viewer-modal')){leavePlayerFullscreen();e.preventDefault?.();}
+    else closeMedia();
+  }else if(playerFullscreen)revealFullscreenControls();
+});
 $('nav-albums').onclick=()=>showPage('albums');
 $('nav-upload').onclick=()=>showPage('upload');
 $('nav-history').onclick=()=>showPage('history');
@@ -537,5 +593,6 @@ $('send').onclick=async()=>{
 };
 showPage('albums');renderAlbums();draw();void loadCatalog();refreshStatus();history();setInterval(()=>{if(!running){refreshStatus();history();}},8000);
 </script></body></html>
+
 
 

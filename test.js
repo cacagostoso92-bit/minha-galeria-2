@@ -88,7 +88,7 @@ test('upload button works when readiness request fails; invalid destination and 
       if(url==='/api/jobs/mock-job')return {ok:true,json:async()=>({id:'mock-job',name:'foto.jpg',size:20,state:'done',message:'Confirmado',albumLabel:'Biblioteca'})};
       throw Error('Unexpected URL '+url);
     },
-    setTimeout(fn){queueMicrotask(fn);},setInterval(){},
+    setTimeout(fn){queueMicrotask(fn);},clearTimeout(){},setInterval(){},
   });
   vm.runInContext(script,context);
   await new Promise(r=>setImmediate(r));
@@ -120,7 +120,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
   const viewerLinks=new Map();
   let blocked=false,offline=false;
   class Element {
-    constructor(){this.value='';this.disabled=false;this.children=[];this.classList={toggle(){},add(){},remove(){}};}
+    constructor(){this.value='';this.disabled=false;this.children=[];const classes=new Set();this.classList={toggle(c,on){if(on)classes.add(c);else classes.delete(c);},add(c){classes.add(c);},remove(c){classes.delete(c);},contains(c){return classes.has(c);}};}
     append(...children){this.children.push(...children);}
     replaceChildren(...children){this.children=children;}
     add(child){this.children.push(child);}
@@ -132,8 +132,11 @@ test('saved albums migrate to the server, reload on a new browser and require no
     const e=id=>nodes.get(id);
     e('album-mode').value='normal';
     const localStorage={getItem(key){return data.get(key)||null;},setItem(key,value){if(blocked)throw Error('storage blocked');data.set(key,value);}};
+    const events={};
+    const document={getElementById:e,createElement:()=>new Element(),fullscreenElement:null,addEventListener(name,fn){events[name]=fn;},async exitFullscreen(){document.fullscreenElement=null;events.fullscreenchange?.();}};
+    e('viewer-modal').requestFullscreen=async()=>{document.fullscreenElement=e('viewer-modal');events.fullscreenchange?.();};
     const context=vm.createContext({
-      document:{getElementById:e,createElement:()=>new Element()},
+      document,
       Option:class {constructor(label,value){this.label=label;this.value=value;}},
       localStorage,URL,
       fetch:async (url,opts)=>{
@@ -158,7 +161,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
     vm.runInContext(script,context);
     await new Promise(r=>setImmediate(r));
     e('album-mode').value='existing';e('album-mode').onchange();
-    return {e,dest:()=>vm.runInContext('destination()',context)};
+    return {e,document,events,dest:()=>vm.runInContext('destination()',context)};
   };
   const id='AF1Qip_filmesAlbum123',old='AF1Qip_oldAlbum123';
   let page=await makePage(new Map([['galeria.albums.v1',JSON.stringify([{key:old,label:'Antigo'}])]]));
@@ -192,6 +195,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
   page.e('viewer-grid').children[0].onclick();
   const video=page.e('viewer-content').children[0];
   assert.equal(video.controls,false);
+  assert.match(html,/player-fullscreen #viewer-content video[^}]*width:100%;height:100%/);
   assert.match(video.src,/=m22$/);
   assert.equal(page.e('video-controls').hidden,false);
   video.duration=150;video.currentTime=0;video.videoWidth=1280;video.videoHeight=720;video.paused=true;
@@ -204,6 +208,26 @@ test('saved albums migrate to the server, reload on a new browser and require no
   page.e('video-mute').onclick();assert.equal(video.muted,false);
   assert.equal(video.volume,0.4);
   page.e('video-seek').value='45';page.e('video-seek').oninput();page.e('video-seek').onchange();
+  assert.equal(video.currentTime,45);
+  await page.e('video-fullscreen').onclick();
+  assert.equal(page.document.fullscreenElement,page.e('viewer-modal'));
+  assert.equal(page.e('viewer-modal').classList.contains('player-fullscreen'),true);
+  assert.equal(page.e('viewer-content').children[0],video);assert.equal(video.currentTime,45);
+  assert.equal(page.e('video-fullscreen').textContent,'Sair da tela cheia');
+  await page.e('video-fullscreen').onclick();
+  assert.equal(page.document.fullscreenElement,null);
+  assert.equal(page.e('viewer-modal').classList.contains('player-fullscreen'),false);
+  assert.equal(video.currentTime,45);assert.equal(page.e('viewer-modal').hidden,false);
+  // Browser-native Escape exits fullscreen without closing the video.
+  await page.e('video-fullscreen').onclick();await page.document.exitFullscreen();
+  assert.equal(page.e('viewer-modal').classList.contains('player-fullscreen'),false);
+  assert.equal(page.e('viewer-modal').hidden,false);
+  // Restricted browser still fills the viewport with the enlarged player.
+  page.e('viewer-modal').requestFullscreen=async()=>{throw Error('denied');};
+  await page.e('video-fullscreen').onclick();
+  assert.equal(page.e('viewer-modal').classList.contains('player-fullscreen'),true);
+  await page.e('video-fullscreen').onclick();
+  assert.equal(page.e('viewer-modal').classList.contains('player-fullscreen'),false);
   assert.equal(video.currentTime,45);
   page.e('video-forward').onclick();assert.equal(video.currentTime,55);
   page.e('video-quality').value='1080';page.e('video-quality').onchange();
@@ -294,5 +318,6 @@ test('shared album viewer validates redirects, identifies video metadata and pag
   await assert.rejects(()=>firstPage(id,short,async()=>new Response(null,{status:302,headers:{location:'http://127.0.0.1/'}})));
   await assert.rejects(()=>firstPage(id,url,async()=>new Response('<html>Access denied</html>')));
 });
+
 
 
