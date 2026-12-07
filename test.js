@@ -165,6 +165,29 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.match(page.e('album-notice').textContent,/salvo permanentemente/);
   assert.equal(remote.get(id).label,'Filmes');
   assert.equal(page.e('album-registration').hidden,true);
+  // Album cards show saved albums and take the user straight to upload.
+  page.e('nav-albums').onclick();
+  assert.equal(page.e('albums-page').hidden,false);
+  assert.equal(page.e('upload-page').hidden,true);
+  page.e('grid-search').value='filmes';page.e('grid-search').oninput();
+  assert.equal(page.e('grid-count').textContent,'1 álbum');
+  const tile=page.e('album-gallery').children[0];
+  assert.equal(tile.children[1].children[0].textContent,'Filmes');
+  const actions=tile.children[1].children[2];
+  assert.equal(actions.children[1].href,'https://photos.google.com/album/'+id);
+  actions.children[0].onclick();
+  assert.equal(page.e('upload-page').hidden,false);
+  assert.equal(page.dest().target,id);
+  assert.equal(page.e('album-registration').hidden,true);
+  page.e('nav-history').onclick();
+  assert.equal(page.e('history-page').hidden,false);
+  page.e('nav-albums').onclick();
+  page.e('grid-new').onclick();
+  assert.equal(page.e('album-mode').value,'new');
+  assert.equal(page.e('upload-page').hidden,false);
+  page.e('nav-albums').onclick();
+  page.e('grid-register').onclick();
+  assert.equal(page.e('album-registration').hidden,false);
   // A completely new browser, including blocked local storage, sees the server catalog.
   blocked=true;
   page=await makePage();

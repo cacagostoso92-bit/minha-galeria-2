@@ -1,25 +1,52 @@
 <!doctype html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Minha Galeria • Enviar arquivos</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Minha Galeria • Álbuns e envios</title>
 <style>
-:root{font-family:system-ui,sans-serif;color:#17322e;background:#edf3f0;--accent:#176b54;--muted:#688179}*{box-sizing:border-box}body{margin:0}header{background:#123e35;color:#fff;padding:18px 28px;display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-size:20px;font-weight:750}.brand small{display:block;color:#b5d2c6;font-size:12px;font-weight:400}header a{color:#fff;text-decoration:none;font-size:14px;border:1px solid #5a8576;border-radius:12px;padding:10px}main{max-width:920px;margin:28px auto;padding:0 18px}.card{background:#fff;border:1px solid #d9e5df;border-radius:20px;padding:24px;margin:14px 0;box-shadow:0 2px 10px #123e3509}h1{font-size:29px;margin:0 0 8px}h2{font-size:18px;margin:0 0 16px}p{line-height:1.5;margin:8px 0;color:var(--muted)}.status{font-size:14px;background:#eff5f1;border-radius:12px;padding:12px;margin-top:18px}.status.warn{color:#8c5020;background:#fff3de}#drop{border:2px dashed #91b6a6;border-radius:16px;padding:36px 12px;text-align:center;background:#f6faf7;margin-top:22px}#drop.drag{background:#d8eee5;border-color:#176b54}.cloud{font-size:42px;color:var(--accent)}button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 18px;background:var(--accent);color:#fff;font-weight:650}button.secondary{background:#e5eee9;color:#17322e}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}.row{display:grid;grid-template-columns:1fr auto;gap:6px;border-bottom:1px solid #e9efeb;padding:12px 0}.row:last-child{border:none}.name{font-weight:650;overflow-wrap:anywhere;font-size:14px}.sub{font-size:12px;color:var(--muted)}.badge{font-size:12px;border-radius:10px;padding:5px 9px;background:#eef3ef;align-self:center}.done{color:#176b54;background:#daf0e2}.error{color:#bb3434;background:#ffebeb}.sending{color:#2368a2;background:#e6f3ff}.skipped{color:#805c15;background:#fff4d5}progress{width:100%;height:9px;accent-color:var(--accent);grid-column:1/-1}.footer{font-size:12px;text-align:center;margin:20px;color:var(--muted)}@media(max-width:550px){header{padding:16px}header a{font-size:12px}main{margin:15px auto;padding:0 12px}.card{padding:17px}h1{font-size:25px}#drop{padding:23px 8px}}
-.destination{border:1px solid #dbe7df;border-radius:15px;padding:16px;margin:18px 0 0;min-width:0}.destination legend{font-weight:700;padding:0 7px}.destination label{display:block;font-size:14px;font-weight:650;margin:10px 0 6px}.destination input,.destination select{width:100%;font:inherit;padding:11px;border:1px solid #b9cdc3;border-radius:10px;color:#17322e;background:#fff}.destination input:focus,.destination select:focus{outline:2px solid #176b54;outline-offset:1px}.destination a,.album-link{color:#176b54;font-weight:650}.destination [hidden]{display:none!important}.album-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.album-note{font-size:12px;line-height:1.5}.album-result{margin-top:8px}.partial{color:#805c15;background:#fff4d5}.album-warning{color:#8c5020;font-size:14px;margin-top:12px}.album-link{font-size:12px;display:inline-block;margin-top:4px}.destination button{font-size:13px;padding:10px 12px}@media(max-width:550px){.album-grid{grid-template-columns:1fr}}
+:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#242838;background:#f5f4f8;--accent:#6552ac;--muted:#77798c;--line:#e6e4ed;--nav:#242335;--surface:#fff}*{box-sizing:border-box}body{margin:0;min-height:100vh}button,input,select{font:inherit}button,a,input,select{touch-action:manipulation}button{cursor:pointer;border:0;border-radius:10px;padding:12px 17px;background:var(--accent);color:white;font-weight:650;transition:background .12s,box-shadow .12s}button:hover:not(:disabled){filter:brightness(.96)}button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b49fed;outline-offset:3px}button.secondary{background:#f0edf8;color:#4d3d89}button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}a,button{-webkit-tap-highlight-color:transparent}h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,3vw,39px);letter-spacing:-.045em;line-height:1.15;font-weight:760}h2{font-size:20px;letter-spacing:-.025em}h3{font-size:16px}p{line-height:1.55;color:var(--muted)}[hidden]{display:none!important}
+.shell{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}.sidebar{position:sticky;top:0;align-self:start;height:100vh;padding:27px 16px 20px;background:var(--nav);color:#fff;display:flex;flex-direction:column;gap:28px}.brand{display:flex;align-items:center;gap:12px;padding:4px 8px}.brandmark{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:linear-gradient(145deg,#c4afff,#9c82e9);color:#2e244f;font-size:24px;font-weight:850;flex:none}.brand strong{font-size:18px;letter-spacing:-.03em;display:block}.brand small{font-size:11px;color:#bcb8d2;display:block;margin-top:3px}.nav-caption{font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:#a29eb7;margin:0 12px 8px;font-weight:750}.nav{display:flex;flex-direction:column;gap:5px}.nav button{background:transparent;border-radius:11px;color:#d3d0e4;display:flex;align-items:center;gap:13px;text-align:left;padding:13px 12px;font-weight:550;font-size:14px;white-space:nowrap}.nav button.active{background:#484060;color:#fff;font-weight:700;box-shadow:inset 3px 0 #b59af6}.nav svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.sidebar-footer{margin-top:auto;display:grid;gap:12px;padding:10px 8px}.sidebar-footer a{color:#d9d0ff;font-size:13px;line-height:1.5}.sidebar-footer small{color:#a8a4b9;font-size:11px;line-height:1.6}.workspace{min-width:0}.topbar{height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 36px;background:#fff;border-bottom:1px solid var(--line)}.crumb{color:#77798c;font-size:13px;white-space:nowrap}.crumb strong{color:#272639}.top-actions{display:flex;align-items:center;gap:14px}.status{font-size:12px;line-height:1.4;color:#326b52;max-width:380px;background:#eef7f1;border-radius:9px;padding:9px 12px}.status.warn{color:#8b5420;background:#fff2d9}.top-actions button{white-space:nowrap}.main{max-width:1440px;margin:auto;padding:36px 36px 20px}.page-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:24px}.eyebrow{font-size:11px;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:#6d58b2;margin-bottom:8px}.page-head p{margin:9px 0 0}.head-actions{display:flex;gap:10px;flex-wrap:wrap}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 0 23px}.search-box{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;background:white;max-width:480px;flex:1;padding:12px 14px;color:#78758d}.search-box svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7}.search-box input{border:0;outline:none;background:transparent;min-width:0;width:100%;color:#29263b;font-size:14px}.search-box:focus-within{border-color:#b7a4ec;box-shadow:0 0 0 3px #eee8ff}.search-box input:focus-visible{outline:none}.library-count{color:var(--muted);font-size:13px;white-space:nowrap}.album-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:22px}.album-tile{border:1px solid var(--line);border-radius:17px;background:#fff;overflow:hidden;display:flex;flex-direction:column;min-width:0;box-shadow:0 3px 12px #32264708}.album-cover{aspect-ratio:1.52;display:grid;place-items:center;position:relative;overflow:hidden;isolation:isolate;color:#fff;min-height:135px}.album-cover:before,.album-cover:after{content:"";position:absolute;z-index:-1;border-radius:38%;width:75%;aspect-ratio:1;background:#ffffff24;transform:rotate(-28deg);right:-24%;bottom:-60%}.album-cover:after{left:-25%;top:-50%;background:#ffffff1b;transform:rotate(31deg)}.album-cover.cover-0{background:linear-gradient(135deg,#7963b1,#a58add)}.album-cover.cover-1{background:linear-gradient(135deg,#397c7c,#8ab8ab)}.album-cover.cover-2{background:linear-gradient(135deg,#ac6579,#e2a7a4)}.album-cover.cover-3{background:linear-gradient(135deg,#42658a,#7ca5c9)}.album-cover.cover-4{background:linear-gradient(135deg,#b37751,#e4bc83)}.album-cover.cover-5{background:linear-gradient(135deg,#6c6f82,#a4a5b7)}.cover-initial{font-size:38px;font-weight:750;letter-spacing:-.045em;border:1px solid #ffffff66;border-radius:20px;min-width:78px;padding:14px 16px;text-align:center;background:#ffffff20;backdrop-filter:blur(5px)}.tile-body{display:grid;padding:16px;gap:6px}.tile-name{font-weight:750;font-size:16px;overflow-wrap:anywhere;letter-spacing:-.015em}.tile-caption{font-size:12px;color:var(--muted)}.tile-actions{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}.tile-actions button{border-radius:9px;padding:9px 12px;font-size:12px}.tile-actions a{font-size:12px;white-space:nowrap}.empty-state{grid-column:1/-1;text-align:center;background:#fff;border:1px dashed #d9d4e7;border-radius:17px;padding:46px 15px}.empty-state p{margin:10px auto 0;max-width:420px}.library-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:25px;font-size:12px;color:var(--muted)}.library-foot a{white-space:nowrap}
+.card{background:#fff;border:1px solid var(--line);border-radius:17px;padding:24px;margin-bottom:20px;box-shadow:0 2px 12px #32264706}.card h2{margin-bottom:14px}.card p{margin-top:7px}.upload-layout{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(260px,.75fr);gap:20px;align-items:start}.destination{border:1px solid var(--line);border-radius:13px;padding:16px;margin:18px 0 0;min-width:0}.destination legend{font-weight:700;padding:0 7px}.destination label{display:block;font-size:13px;font-weight:650;margin:12px 0 6px}.destination input,.destination select{width:100%;font:inherit;font-size:14px;padding:12px;border:1px solid #d9d5e3;border-radius:10px;color:#242838;background:#fff}.destination input:focus,.destination select:focus{border-color:#a995d9;outline:2px solid #e8dfff;outline-offset:1px}.destination button{font-size:13px;padding:10px 12px}.album-note{font-size:12px;line-height:1.55}.album-result{margin-top:8px}.album-warning{color:#935e24;font-size:13px;margin-top:12px}.album-link{display:inline-block;font-size:12px;font-weight:650;margin-top:4px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}.actions a{font-size:12px}.cloud{font-size:34px;color:var(--accent);display:grid;place-items:center;margin:0 auto 12px;background:#ede6fa;border-radius:15px;width:57px;height:57px}#drop{border:2px dashed #cfc4e7;border-radius:15px;padding:30px 16px;text-align:center;background:#fbf9fe;margin-top:20px}#drop.drag{background:#eee6ff;border-color:var(--accent)}#drop p{font-size:13px;margin:7px 0 13px}.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;border-bottom:1px solid #eeecf3;padding:12px 0}.row:last-child{border:none}.name{font-weight:650;overflow-wrap:anywhere;font-size:14px}.sub{font-size:12px;color:var(--muted);margin-top:3px}.badge{font-size:11px;border-radius:8px;padding:5px 8px;background:#f0edf8;align-self:center;max-width:140px}.done{color:#24734e;background:#dff5e6}.error{color:#b94242;background:#ffebeb}.sending,.uploading{color:#5a4b9c;background:#eee9ff}.skipped,.partial{color:#805c15;background:#fff4d5}progress{width:100%;height:9px;accent-color:var(--accent);grid-column:1/-1}.footer{font-size:11px;text-align:center;margin:35px 0 15px;color:var(--muted)}
+@media(max-width:1050px){.shell{grid-template-columns:214px minmax(0,1fr)}.main{padding:28px 24px}.topbar{padding:0 24px}.upload-layout{grid-template-columns:1fr}.album-gallery{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}.top-actions .status{max-width:260px}.page-head{align-items:flex-start;flex-direction:column}}@media(max-width:660px){.shell{display:block}.sidebar{position:static;height:auto;padding:12px 13px 10px;gap:12px}.brand{padding:0 4px}.brandmark{width:35px;height:35px;border-radius:10px;font-size:20px}.brand strong{font-size:16px}.brand small{font-size:10px}.nav-caption,.sidebar-footer{display:none}.nav{flex-direction:row;gap:4px;overflow-x:auto}.nav button{flex:1;justify-content:center;padding:10px 8px;font-size:12px;gap:7px}.nav svg{width:17px;height:17px}.nav button.active{box-shadow:inset 0 -3px #b59af6}.topbar{height:auto;padding:12px 14px;gap:8px;align-items:flex-start}.crumb{padding-top:8px;font-size:12px}.top-actions{gap:7px;flex-direction:column;align-items:flex-end}.status{font-size:10px;padding:6px 8px;max-width:200px}.top-actions button{padding:9px 12px;font-size:12px}.main{padding:24px 14px 12px}.page-head{gap:14px;margin-bottom:16px}.head-actions button{font-size:12px;padding:11px}.toolbar{gap:8px;padding:10px 0 17px}.library-count{font-size:11px}.album-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.album-cover{min-height:95px}.cover-initial{font-size:27px;min-width:57px;padding:9px}.tile-body{padding:11px;gap:4px}.tile-name{font-size:14px}.tile-actions{align-items:stretch;flex-direction:column;gap:6px}.tile-actions a{text-align:center}.tile-actions button{font-size:11px}.library-foot{align-items:flex-start;flex-direction:column}.card{padding:17px}.destination{padding:12px}.empty-state{padding:35px 15px}.footer{text-align:left}}
 </style></head>
-<body><header><div class="brand">◈ Minha Galeria<small>Uploader privado · GoToHP</small></div><a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Abrir Google Fotos ↗</a></header>
-<main><section class="card"><h1>Envie suas memórias</h1><p>Selecione fotos e vídeos para enviar diretamente à sua conta. O servidor usa arquivos temporários e os remove ao terminar.</p><div id="status" class="status" role="status">Verificando servidor...</div><fieldset id="destination" class="destination"><legend>Destino do envio</legend>
+<body><div class="shell">
+<aside class="sidebar">
+  <div class="brand"><div class="brandmark" aria-hidden="true">✦</div><div><strong>Minha Galeria</strong><small>Seu espaço de memórias</small></div></div>
+  <div><div class="nav-caption">Minha coleção</div><nav class="nav" aria-label="Menu principal">
+    <button type="button" id="nav-albums" class="active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 5V3h10v2M6 17l4-4 3 3 3-5 5 6"/><circle cx="8" cy="10" r="1"/></svg>Álbuns</button>
+    <button type="button" id="nav-upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Enviar arquivos</button>
+    <button type="button" id="nav-history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Histórico</button>
+  </nav></div>
+  <div class="sidebar-footer"><a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Abrir Google Fotos ↗</a><small>Seu uploader privado<br>Integrado ao GoToHP</small></div>
+</aside>
+<div class="workspace">
+<header class="topbar"><div class="crumb">Minha Galeria / <strong id="crumb">Álbuns</strong></div><div class="top-actions"><div id="status" class="status" role="status">Verificando servidor...</div><button type="button" id="header-upload">↑ Enviar arquivos</button></div></header>
+<main class="main">
+<section id="albums-page">
+  <div class="page-head"><div><div class="eyebrow">Minha coleção</div><h1>Seus álbuns</h1><p>Escolha um álbum cadastrado para enviar novas fotos e vídeos.</p></div><div class="head-actions"><button id="grid-register" class="secondary" type="button">+ Cadastrar álbum</button><button id="grid-new" type="button">+ Novo álbum</button></div></div>
+  <div class="toolbar"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="grid-search" aria-label="Pesquisar meus álbuns" placeholder="Pesquisar meus álbuns…" autocomplete="off"></label><span id="grid-count" class="library-count" role="status">Carregando…</span></div>
+  <div class="album-gallery" id="album-gallery"><div class="empty-state"><h2>Carregando seus álbuns</h2><p>Buscando os cadastros no servidor.</p></div></div>
+  <div class="library-foot"><span id="gallery-status" role="status">Conectando ao catálogo…</span><a href="https://photos.google.com/albums" target="_blank" rel="noopener noreferrer">Ver todos no Google Fotos ↗</a></div>
+</section>
+<section id="upload-page" hidden>
+  <div class="page-head"><div><div class="eyebrow">Importar fotos e vídeos</div><h1>Enviar arquivos</h1><p>Escolha o destino e adicione seus arquivos à fila.</p></div></div>
+  <div class="upload-layout"><div class="card"><h2>Novo envio</h2><fieldset id="destination" class="destination"><legend>Destino do envio</legend>
 <label for="album-mode">Como deseja enviar?</label><select id="album-mode"><option value="normal">Upload normal — biblioteca</option><option value="existing">Adicionar a um álbum existente</option><option value="new">Criar um novo álbum</option></select>
 <div id="existing-panel" hidden><label for="album-search">Pesquisar álbuns cadastrados</label><input id="album-search" type="search" placeholder="Digite o nome do álbum salvo…" autocomplete="off"><div class="album-result"><label for="album-results">Álbuns encontrados</label><select id="album-results"><option value="">Selecione um álbum</option></select></div><p class="album-note" id="search-note" role="status" aria-live="polite">Digite o nome de um álbum salvo para selecioná-lo automaticamente.</p>
 <p id="catalog-status" class="album-note" role="status">Carregando álbuns salvos...</p><button type="button" id="album-register" class="secondary">+ Cadastrar outro álbum</button><div id="album-registration" hidden><label for="album-target">Link ou ID do álbum existente</label><input id="album-target" placeholder="https://photos.google.com/album/AF1Qip..." autocomplete="off"><label for="album-label">Nome do álbum para pesquisar depois</label><input id="album-label" maxlength="150" placeholder="Ex.: Viagem, Família, Trabalho" autocomplete="off"><div class="actions"><button type="button" id="save-album" disabled>Salvar álbum</button><button type="button" id="cancel-register" class="secondary">Cancelar</button><a href="https://photos.google.com/albums" target="_blank" rel="noopener noreferrer">Ver meus álbuns no Google Fotos ↗</a></div><p class="album-note">Abra um álbum no Google Fotos, copie o endereço completo e cole acima. O link será solicitado apenas no cadastro. Depois, selecione pelo nome.</p></div></div>
 <div id="new-panel" hidden><label for="new-album">Nome do novo álbum</label><input id="new-album" maxlength="150" placeholder="Ex.: Férias 2026" autocomplete="off"><p class="album-note">O álbum será criado no primeiro envio confirmado; os outros arquivos da fila irão para o mesmo álbum.</p></div>
-<p class="album-warning" id="album-validation" role="status" hidden></p></fieldset><p id="album-notice" class="album-warning" role="status" hidden></p><div id="drop" tabindex="0" role="button" aria-label="Selecionar arquivos"><div class="cloud">↑</div><strong>Arraste e solte fotos e vídeos</strong><p>ou escolha arquivos no seu dispositivo</p><button id="pick" type="button">Selecionar arquivos</button><input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mkv,.avi,.dng" multiple hidden><p>Até 4 GB por arquivo nesta versão.</p></div><div class="actions"><button id="send" disabled>Iniciar envio</button><button id="clear" class="secondary">Limpar seleção</button><span id="count" class="sub">Nenhum arquivo selecionado</span></div><p id="send-hint" class="album-note" role="status" aria-live="polite">Selecione pelo menos um arquivo.</p></section>
-<section class="card"><h2>Fila de arquivos</h2><div id="queue"><p>Nenhum arquivo selecionado.</p></div></section>
-<section class="card"><h2>Histórico desta sessão do servidor</h2><div id="history"><p>Carregando...</p></div></section><div class="footer">GoToHP é um cliente não oficial. A disponibilidade e as regras de armazenamento dependem do Google. O histórico desaparece quando o servidor reinicia.</div></main>
+<p class="album-warning" id="album-validation" role="status" hidden></p></fieldset><p id="album-notice" class="album-warning" role="status" hidden></p><div id="drop" tabindex="0" role="button" aria-label="Selecionar arquivos"><div class="cloud">↑</div><strong>Arraste e solte fotos e vídeos</strong><p>ou escolha arquivos no seu dispositivo</p><button id="pick" type="button">Selecionar arquivos</button><input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mkv,.avi,.dng" multiple hidden><p>Até 4 GB por arquivo nesta versão.</p></div><div class="actions"><button id="send" disabled>Iniciar envio</button><button id="clear" class="secondary">Limpar seleção</button><span id="count" class="sub">Nenhum arquivo selecionado</span></div><p id="send-hint" class="album-note" role="status" aria-live="polite">Selecione pelo menos um arquivo.</p>
+</div>
+  <section class="card"><h2>Fila de arquivos</h2><div id="queue"><p>Nenhum arquivo selecionado.</p></div></section></div>
+</section>
+<section id="history-page" hidden><div class="page-head"><div><div class="eyebrow">Seus envios</div><h1>Histórico</h1><p>Acompanhe os resultados desta sessão do servidor.</p></div></div><div class="card"><div id="history"><p>Carregando...</p></div></div></section>
+<div class="footer">GoToHP é um cliente não oficial. A disponibilidade e as regras de armazenamento dependem do Google. O histórico desaparece quando o servidor reinicia.</div>
+</main>
+</div></div>
 <script>
 const $=id=>document.getElementById(id);
 let queue=[],running=false,ready=false,limit=4*1024*1024*1024;
 const labels={waiting:'Na fila',uploading:'Recebendo',sending:'Enviando ao Google',done:'Enviado',skipped:'Ignorado',partial:'Álbum não confirmado',error:'Falhou'};
 const keyPattern=/^AF1Qip[A-Za-z0-9_-]{4,300}$/;
-let catalog=[],registerMode=false,catalogBusy=false;
+let catalog=[],registerMode=false,catalogBusy=false,currentPage='albums';
 try{const data=JSON.parse(localStorage.getItem('galeria.albums.v1')||'[]');if(Array.isArray(data))catalog=data.filter(x=>x&&typeof x.key==='string'&&keyPattern.test(x.key)&&typeof x.label==='string'&&x.label.length<=150).slice(0,200);}catch{}
 function albumKey(value){value=value.trim();if(keyPattern.test(value))return value;try{const u=new URL(value);const m=u.pathname.match(/^\/(?:u\/\d+\/)?album\/(AF1Qip[A-Za-z0-9_-]{4,300})\/?$/);if(u.protocol==='https:'&&u.hostname==='photos.google.com'&&!u.username&&!u.password&&!u.port&&m)return m[1];}catch{}return '';}
 function validTitle(value){return value.length<=150&&!/[\u0000-\u001f\u007f]/.test(value);}
@@ -70,6 +97,74 @@ async function remember(key,label){
     return local?'local':'none';
   }
 }
+function showPage(page){
+  if(!['albums','upload','history'].includes(page))return;
+  currentPage=page;
+  const titles={albums:'Álbuns',upload:'Enviar arquivos',history:'Histórico'};
+  for(const id of Object.keys(titles)){
+    $(id+'-page').hidden=id!==page;
+    const nav=$('nav-'+id);
+    nav.className=id===page?'active':'';
+    if(id===page)nav.setAttribute?.('aria-current','page');else nav.removeAttribute?.('aria-current');
+  }
+  $('crumb').textContent=titles[page];
+  if(page==='albums')renderAlbumCards();
+  if(page==='history')void history();
+}
+function selectForUpload(album){
+  if(running||catalogBusy){showPage('upload');return;}
+  $('album-mode').value='existing';
+  $('album-search').value='';
+  chooseAlbum(album);
+  notice('');
+  renderAlbums();
+  showPage('upload');
+  draw();
+}
+function renderAlbumCards(){
+  const grid=$('album-gallery'),q=fold($('grid-search').value.trim());
+  const found=catalog.filter(a=>fold(a.label).includes(q)).sort((a,b)=>a.label.localeCompare(b.label,'pt-BR'));
+  grid.replaceChildren();
+  $('grid-count').textContent=found.length+(found.length===1?' álbum':' álbuns');
+  $('gallery-status').textContent=$('catalog-status').textContent||'Carregando os álbuns salvos…';
+  if(!found.length){
+    const empty=document.createElement('div');empty.className='empty-state';
+    const title=document.createElement('h2');title.textContent=q?'Nenhum álbum encontrado':'Nenhum álbum cadastrado';
+    const description=document.createElement('p');description.textContent=q?'Tente buscar por outro nome.':'Cadastre um álbum do Google Fotos uma única vez para encontrá-lo aqui depois.';
+    empty.append(title,description);grid.append(empty);return;
+  }
+  for(const album of found){
+    const tile=document.createElement('article');tile.className='album-tile';
+    const cover=document.createElement('div');const hash=[...album.key].reduce((n,c)=>(n*31+c.charCodeAt(0))>>>0,0);
+    cover.className='album-cover cover-'+hash%6;
+    const initial=document.createElement('div');initial.className='cover-initial';
+    initial.textContent=album.label.trim().split(/\s+/).filter(Boolean).slice(0,2).map(x=>[...x][0]).join('').toUpperCase()||'◈';
+    cover.append(initial);
+    const body=document.createElement('div');body.className='tile-body';
+    const title=document.createElement('div');title.className='tile-name';title.textContent=album.label;
+    const caption=document.createElement('div');caption.className='tile-caption';caption.textContent='Álbum cadastrado';
+    const actions=document.createElement('div');actions.className='tile-actions';
+    const send=document.createElement('button');send.type='button';send.textContent='↑ Enviar';send.onclick=()=>selectForUpload(album);
+    const open=document.createElement('a');open.href='https://photos.google.com/album/'+album.key;open.target='_blank';open.rel='noopener noreferrer';open.textContent='Abrir álbum ↗';
+    actions.append(send,open);body.append(title,caption,actions);tile.append(cover,body);grid.append(tile);
+  }
+}
+$('nav-albums').onclick=()=>showPage('albums');
+$('nav-upload').onclick=()=>showPage('upload');
+$('nav-history').onclick=()=>showPage('history');
+$('header-upload').onclick=()=>showPage('upload');
+$('grid-search').oninput=renderAlbumCards;
+$('grid-register').onclick=()=>{
+  showPage('upload');
+  if(running||catalogBusy)return;
+  $('album-mode').value='existing';
+  $('album-register').onclick();
+};
+$('grid-new').onclick=()=>{
+  showPage('upload');
+  if(running||catalogBusy)return;
+  chooseAlbum(null);$('album-mode').value='new';notice('');renderAlbums();draw();$('new-album').focus();
+};
 function chooseAlbum(album){
   registerMode=false;
   $('album-target').value=album?.key||'';
@@ -91,6 +186,7 @@ function renderAlbums(autoSelect=false){
   const chosen=matches.find(a=>a.key===selected);
   select.value=chosen?.key||'';
   $('search-note').textContent=chosen?'Álbum selecionado: '+chosen.label+'. Não precisa colar o link novamente.':matches.length?matches.length+' álbum(ns) encontrado(s). Digite o nome completo ou selecione na lista.':q?'Nenhum álbum salvo com esse nome. Confira o nome ou clique em Cadastrar outro álbum.':'Nenhum álbum disponível. Clique em Cadastrar outro álbum para começar.';
+  renderAlbumCards();
 }
 function destination(){
   const mode=$('album-mode').value;
@@ -185,5 +281,5 @@ $('send').onclick=async()=>{
     if(dest.mode==='new'&&queue.every(x=>x.state!=='waiting')&&!queue.some(x=>x.state==='error'||x.state==='partial'))notice('Nenhum novo álbum foi confirmado; os arquivos podem ter sido ignorados.');
   }finally{running=false;draw();void refreshStatus();}
 };
-renderAlbums();draw();void loadCatalog();refreshStatus();history();setInterval(()=>{if(!running){refreshStatus();history();}},8000);
+showPage('albums');renderAlbums();draw();void loadCatalog();refreshStatus();history();setInterval(()=>{if(!running){refreshStatus();history();}},8000);
 </script></body></html>
