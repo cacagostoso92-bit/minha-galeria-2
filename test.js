@@ -117,6 +117,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
   const html=await fs.readFile(path.join(__dirname,'index.html'),'utf8');
   const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const remote=new Map();
+  const viewerLinks=new Map();
   let blocked=false,offline=false;
   class Element {
     constructor(){this.value='';this.disabled=false;this.children=[];this.classList={toggle(){},add(){},remove(){}};}
@@ -136,6 +137,12 @@ test('saved albums migrate to the server, reload on a new browser and require no
       Option:class {constructor(label,value){this.label=label;this.value=value;}},
       localStorage,URL,
       fetch:async (url,opts)=>{
+        if(url.startsWith('/api/album-view?')){
+          const key=new URL(url,'https://gallery.example').searchParams.get('album');
+          if(opts.method==='POST')viewerLinks.set(key,JSON.parse(opts.body).link);
+          const base='https://lh3.googleusercontent.com/pw/videoTest123456';
+          return {ok:true,json:async()=>viewerLinks.has(key)?{configured:true,items:[{id:'123',thumb:base+'=w440-h320-c',src:base+'=dv',original:base+'=d',video:true}]}:{configured:false,items:[]}};
+        }
         if(url==='/api/albums'){
           if(offline)throw Error('offline');
           if(opts?.method==='POST'){
@@ -175,6 +182,19 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.equal(tile.children[1].children[0].textContent,'Filmes');
   const actions=tile.children[1].children[2];
   assert.equal(actions.children[1].href,'https://photos.google.com/album/'+id);
+  await actions.children[2].onclick();
+  assert.equal(page.e('viewer-page').hidden,false);
+  assert.equal(page.e('viewer-config').hidden,false);
+  page.e('viewer-link').value='https://photos.app.goo.gl/ShareExample';
+  await page.e('viewer-save').onclick();
+  assert.equal(page.e('viewer-config').hidden,true);
+  assert.equal(page.e('viewer-grid').children.length,1);
+  page.e('viewer-grid').children[0].onclick();
+  assert.equal(page.e('viewer-content').children[0].controls,true);
+  assert.equal(page.e('viewer-modal').hidden,false);
+  page.e('viewer-close').onclick();
+  assert.equal(page.e('viewer-modal').hidden,true);
+  page.e('viewer-back').onclick();
   actions.children[0].onclick();
   assert.equal(page.e('upload-page').hidden,false);
   assert.equal(page.dest().target,id);
@@ -216,4 +236,33 @@ test('saved albums migrate to the server, reload on a new browser and require no
   page.e('album-target').value='AF1Qip_novoAlbum789';page.e('album-target').oninput();
   page.e('album-label').value='Outro';await page.e('save-album').onclick();
   assert.match(page.e('album-notice').textContent,/não foi possível guardar/);
+});
+
+
+test('shared album viewer validates redirects, identifies video metadata and paginates',async()=>{
+  const {shareUrl,firstPage,nextPage}=require('./shared-viewer');
+  const id='AF1Qip_sharedAlbum123',url='https://photos.google.com/share/'+id+'?key=secretKey123';
+  const short='https://photos.app.goo.gl/ShareExample';
+  const photo=['photo',['https://lh3.googleusercontent.com/pw/photoTest123456',640,480]];
+  const video=['video',['https://lh3.googleusercontent.com/pw/videoTest123456',1280,720],null,{'76647426':[20000]}];
+  const next=['photo2',['https://lh3.googleusercontent.com/pw/secondPhoto12345',640,480]];
+  const cursor='AH_uQ_testcursor1234567890123456789';
+  const payload=[null,[photo,video],cursor,[id,'Álbum de teste']];
+  const html='<html><script>AF_initDataCallback({key:"ds:1",data:'+JSON.stringify(payload)+',sideChannel: {}})</script><script>{"FdrFJe":"123","bl":"boq_photosuiserver_20261201.00"}</script></html>';
+  const fetcher=async(u,opts)=>{
+    if(u===short){assert.equal(opts.redirect,'manual');return new Response(null,{status:302,headers:{location:url}});}
+    if(u===url)return new Response(html);
+    assert.match(u,/^https:\/\/photos.google.com\/_\/PhotosUi\/data\/batchexecute\?/);
+    const data=JSON.parse(opts.body.get('f.req'));
+    assert.deepEqual(JSON.parse(data[0][0][1]),[id,cursor,null,'secretKey123']);
+    return new Response(")]}'\n\n"+JSON.stringify([['wrb.fr','snAcKc',JSON.stringify([null,[next],null,[id,'Álbum de teste']])]]));
+  };
+  for(const bad of ['http://photos.app.goo.gl/ShareExample','https://photos.app.goo.gl.evil.test/ShareExample','https://photos.google.com/album/'+id,'https://user@photos.app.goo.gl/ShareExample','http://127.0.0.1/'])assert.throws(()=>shareUrl(bad));
+  const page=await firstPage(id,short,fetcher);
+  assert.equal(page.items.length,2);assert.equal(page.items[0].video,false);assert.equal(page.items[1].video,true);assert.match(page.items[1].src,/=dv$/);
+  assert.ok(page.next);assert.ok(!JSON.stringify(page).includes('secretKey123'));
+  const second=await nextPage(id,page.next,fetcher);assert.equal(second.items.length,1);assert.equal(second.next,null);
+  await assert.rejects(()=>nextPage('AF1Qip_otherAlbum123',page.next,fetcher));
+  await assert.rejects(()=>firstPage(id,short,async()=>new Response(null,{status:302,headers:{location:'http://127.0.0.1/'}})));
+  await assert.rejects(()=>firstPage(id,url,async()=>new Response('<html>Access denied</html>')));
 });

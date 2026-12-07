@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const albumStore=require('./album-store');
+const viewer=require('./shared-viewer');
 
 const password=process.env.APP_PASSWORD;
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
@@ -19,7 +20,7 @@ let busy=false;
 const mediaExt=new Set(['.jpg','.jpeg','.png','.gif','.webp','.heic','.heif','.avif','.bmp','.tif','.tiff','.dng','.mp4','.mov','.m4v','.webm','.avi','.mkv','.mpg','.mpeg','.3gp','.mts','.m2ts']);
 const originHeader=req=>!req.headers.origin || (process.env.RENDER_EXTERNAL_URL ? req.headers.origin===process.env.RENDER_EXTERNAL_URL : ['http://'+req.headers.host,'https://'+req.headers.host].includes(req.headers.origin));
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));}
-function security(res){res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");}
+function security(res){res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.googleusercontent.com; media-src 'self' https://*.googleusercontent.com https://*.googlevideo.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");}
 function authenticated(req,res){
   if(!password){json(res,503,{error:'Configure APP_PASSWORD no Render.'});return false;}
   const a=Buffer.from(req.headers.authorization||''),b=Buffer.from('Basic '+Buffer.from('owner:'+password).toString('base64'));
@@ -88,6 +89,34 @@ async function catalogRequest(req,res){
     try{return json(res,200,{available:true,albums:await albumStore.save([...albums.values()],body.overwrite)});}
     catch{return json(res,503,{error:'Não foi possível salvar o álbum no servidor.'});}
   }catch{return json(res,400,{error:'Cadastro de álbum inválido.'});}
+}
+async function albumViewRequest(req,res,url){
+  if(!originHeader(req)||req.headers['x-album-request']!=='1')return json(res,403,{error:'Solicitação inválida.'});
+  const key=url.searchParams.get('album')||'';
+  if(!albumKeyPattern.test(key))return json(res,400,{error:'Álbum inválido.'});
+  if(!albumStore.available())return json(res,503,{error:'Catálogo permanente indisponível.'});
+  let row;
+  try{row=await albumStore.getShare(key);}catch{return json(res,503,{error:'Não foi possível consultar o catálogo.'});}
+  if(!row)return json(res,404,{error:'Cadastre o álbum antes de visualizá-lo.'});
+  if(req.method==='GET'){
+    if(!row.share_url)return json(res,200,{configured:false,items:[]});
+    try{
+      const token=url.searchParams.get('page');
+      return json(res,200,token?await viewer.nextPage(key,token):await viewer.firstPage(key,row.share_url));
+    }catch{return json(res,502,{error:'Não foi possível carregar o álbum. Atualize ou confira o link de compartilhamento.',configured:true});}
+  }
+  let link;
+  try{
+    let length=0;const chunks=[];
+    for await(const chunk of req){length+=chunk.length;if(length>4096)return json(res,413,{error:'Link muito grande.'});chunks.push(chunk);}
+    const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    link=viewer.shareUrl(data.link);
+  }catch{return json(res,400,{error:'Cole um link de compartilhamento photos.app.goo.gl ou photos.google.com/share/… válido.'});}
+  let page;
+  try{page=await viewer.firstPage(key,link);}catch{return json(res,502,{error:'O link não abriu um álbum compartilhado reconhecível. Verifique se ele funciona sem login no Google.'});}
+  try{if(!await albumStore.saveShare(key,link))return json(res,404,{error:'Álbum não encontrado.'});}
+  catch{return json(res,503,{error:'Não foi possível salvar o link no catálogo.'});}
+  return json(res,200,page);
 }
 function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null,albumMode:job.album.mode,albumLabel:job.album.label,albumKey:job.albumKey||null};}
 function runEngine(file,localConfig,album){
@@ -188,6 +217,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'index.html')));}
     if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,readiness());
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/albums')return await catalogRequest(req,res);
+    if(['GET','POST'].includes(req.method)&&url.pathname==='/api/album-view')return await albumViewRequest(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/jobs')return json(res,200,[...jobs.values()].map(view).reverse());
     if(req.method==='GET'&&url.pathname.startsWith('/api/jobs/')){const job=jobs.get(url.pathname.slice(10));return job?json(res,200,view(job)):json(res,404,{error:'Envio não encontrado (o servidor pode ter reiniciado).'});}
     if(req.method==='POST'&&url.pathname==='/api/upload')return await upload(req,res);
@@ -199,3 +229,4 @@ server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
   console.log('Minha Galeria iniciada.');
   if(albumStore.available())albumStore.list().then(()=>console.log('Catálogo permanente de álbuns conectado.'),()=>console.warn('Catálogo permanente de álbuns indisponível.'));
 });
+

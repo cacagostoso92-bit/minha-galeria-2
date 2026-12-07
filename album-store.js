@@ -18,4 +18,13 @@ async function save(albums,overwrite){
   }
   return list();
 }
-module.exports={available,list,save};
+async function getShare(key){
+  if(!pool)throw Error('Database unavailable');
+  const result=await pool.query('SELECT share_url FROM gallery_albums WHERE album_key=$1',[key]);
+  return result.rows[0]||null;
+}
+async function saveShare(key,url){
+  if(!pool)throw Error('Database unavailable');
+  return (await pool.query('UPDATE gallery_albums SET share_url=$2 WHERE album_key=$1',[key,url])).rowCount===1;
+}
+module.exports={available,list,save,getShare,saveShare};

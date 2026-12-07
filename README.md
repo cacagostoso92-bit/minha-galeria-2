@@ -20,8 +20,12 @@ Interface web própria para o GoToHP original ([xob0t/gotohp](https://github.com
 
 ## Catálogo de álbuns
 
-Execute `albums.sql` no banco PostgreSQL privado e configure `GALERIA_DATABASE_URL` nas variáveis de ambiente do servidor, nunca no GitHub. O catálogo contém apenas nome e identificador dos álbuns. O navegador mantém uma cópia local de até 200 cadastros para quando o banco estiver indisponível.
+Execute `albums.sql` no banco PostgreSQL privado e configure `GALERIA_DATABASE_URL` nas variáveis de ambiente do servidor, nunca no GitHub. O catálogo contém nome, identificador e, opcionalmente, o link de compartilhamento da visualização. O navegador mantém uma cópia local de até 200 cadastros para quando o banco estiver indisponível.
 
 ## Desenvolvimento
 
 `GOTOHP_SKIP_INSTALL=1 npm install`; defina `GOTOHP_BIN` para um executável compatível e `GOTOHP_CONFIG_PATH` para seu arquivo privado. Execute `npm test` para testes sem acesso ao Google.
+
+## Visualização de álbuns
+
+Abra um álbum na galeria e selecione **Ver fotos e vídeos**. Na primeira vez, salve o link de compartilhamento já existente (`photos.app.goo.gl` ou `photos.google.com/share/...?...key=...`) do mesmo álbum. O link fica no catálogo autenticado, não sendo necessário colá-lo novamente. O visualizador é somente leitura e não altera permissões; quem tiver o link compartilhado pode abrir o álbum. O ID privado de upload continua independente do link de visualização. O visualizador não lê álbuns privados sem link compartilhado e não usa cookies ou credenciais da conta. Consulta a interface web não oficial do Google Fotos, sujeita a mudanças, e usa URLs de mídia diretamente no navegador para não armazenar os arquivos no Render. Vídeos dependem do formato e disponibilidade de reprodução no navegador.
