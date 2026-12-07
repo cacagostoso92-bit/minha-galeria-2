@@ -47,3 +47,4 @@ async function setup(){
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
 setup().catch(e=>{console.error(e.message);process.exitCode=1;});
+
