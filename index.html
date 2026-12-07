@@ -109,6 +109,7 @@
 <div class="footer">GoToHP é um cliente não oficial. A disponibilidade e as regras de armazenamento dependem do Google. O histórico desaparece quando o servidor reinicia.</div>
 </main>
 </div></div>
+<script src="/assets/hls.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let queue=[],running=false,ready=false,limit=4*1024*1024*1024;
@@ -261,7 +262,7 @@ function stopVideo(node){
   try{node.pause?.();node.removeAttribute?.('src');node.load?.();}catch{}
 }
 function closeMedia(){
-  if(player){const old=player;player=null;clearTimeout(old.timer);clearTimeout(old.watchdog);stopVideo(old.node);}
+  if(player){const old=player;player=null;clearTimeout(old.timer);clearTimeout(old.watchdog);old.hls?.destroy();stopVideo(old.node);}
   leavePlayerFullscreen();
   $('video-controls').hidden=true;
   $('viewer-content').replaceChildren();
@@ -298,7 +299,7 @@ function loadVideoChoice(choice,restore,autoPlay=false){
   }
   if(autoPlay)restore.playing=true;
   const previous=p.good;let sequence,unknownDuration=null;
-  if(choice==='auto')sequence=[p.sources['720'],p.sources['1080'],p.sources['360'],p.sources.authenticated,p.sources.standard,p.sources.authOriginal,p.sources.original];
+  if(choice==='auto')sequence=[p.sources['720'],p.sources['1080'],p.sources['360'],p.sources.hls,p.sources.authenticated,p.sources.standard,p.sources.authOriginal,p.sources.original];
   else if(choice==='original')sequence=[p.sources.authOriginal,p.sources.original,p.sources.authenticated,p.sources.standard];
   else sequence=[p.sources[choice]];
   sequence=sequence.filter((a,i,all)=>a&&all.findIndex(x=>x?.url===a.url)===i);
@@ -310,8 +311,8 @@ function loadVideoChoice(choice,restore,autoPlay=false){
   function attempt(i,fallback=false){
     if(player!==p||p.generation!==generation)return;
     const candidate=sequence[i];
-    if(!candidate){clearTimeout(p.timer);clearTimeout(p.watchdog);p.loading=false;restore.playing=false;p.generation++;stopVideo(p.node);$('video-resolution').textContent='Não disponível';$('viewer-player-note').textContent='O Google não liberou uma versão reproduzível. Se o vídeo foi adicionado recentemente, aguarde o processamento, atualize o álbum ou abra no Google Fotos.';syncVideo();return;}
-    clearTimeout(p.timer);clearTimeout(p.watchdog);stopVideo(p.node);
+    if(!candidate){clearTimeout(p.timer);clearTimeout(p.watchdog);p.loading=false;restore.playing=false;p.generation++;p.hls?.destroy();p.hls=null;stopVideo(p.node);$('video-resolution').textContent='Não disponível';$('viewer-player-note').textContent='O Google não liberou uma versão reproduzível. Se o vídeo foi adicionado recentemente, aguarde o processamento, atualize o álbum ou abra no Google Fotos.';syncVideo();return;}
+    clearTimeout(p.timer);clearTimeout(p.watchdog);p.hls?.destroy();p.hls=null;stopVideo(p.node);
     const node=document.createElement('video');
     p.node=node;
     node.controls=false;node.preload='metadata';node.playsInline=true;node.poster=p.item.thumb;node.referrerPolicy='no-referrer';
@@ -384,8 +385,16 @@ function loadVideoChoice(choice,restore,autoPlay=false){
       syncVideo();if(['play','pause','ended'].includes(event))revealFullscreenControls();
     };
     $('viewer-content').replaceChildren(node);
-    node.src=candidate.url;
-    p.timer=setTimeout(fail,18000);
+    p.timer=setTimeout(fail,candidate.hls?25000:18000);
+    if(candidate.hls){
+      if(node.canPlayType?.('application/vnd.apple.mpegurl'))node.src=candidate.url;
+      else if(typeof Hls!=='undefined'&&Hls.isSupported()){
+        const hls=new Hls({enableWorker:false,manifestLoadingTimeOut:18000,fragLoadingTimeOut:18000});
+        p.hls=hls;
+        hls.on(Hls.Events.ERROR,(_,data)=>{if(current()&&data?.fatal)node.onerror();});
+        hls.loadSource(candidate.url);hls.attachMedia(node);
+      }else{fail();return;}
+    }else node.src=candidate.url;
     syncVideo();
   }
   attempt(0);
@@ -402,6 +411,7 @@ function showMedia(item){
     player={item,node:null,timer:null,generation:0,loading:false,good:null,dragging:false,sources:{'1080':source('1080p','=m37'),'720':source('720p','=m22'),'360':source('360p','=m18'),standard:{label:'Padrão',url:item.src},original:{label:'Original',url:item.original}}};
     if(item.fallback&&!item.private&&/^[a-f0-9]{24}$/.test(item.id)){
       const path='/api/album-video/'+item.id;
+      player.sources.hls={label:'Streaming da biblioteca',url:path+'?kind=hls',hls:true};
       player.sources.authenticated={label:'Biblioteca',url:path+'?kind=play'};
       player.sources.authOriginal={label:'Original da biblioteca',url:path+'?kind=original'};
     }

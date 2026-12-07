@@ -82,6 +82,22 @@ function googleMediaUrl(value){
   try{const u=new URL(value);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&(/^[a-z0-9.-]+\.googleusercontent\.com$/.test(u.hostname)||/^[a-z0-9.-]+\.googlevideo\.com$/.test(u.hostname)))return u.href;}catch{}
   return '';
 }
+function validateManifest(raw,base){
+  if(!raw.startsWith('#EXTM3U'))throw Error('O Google ainda não disponibilizou o manifesto HLS.');
+  let count=0;
+  function safe(value){
+    const uri=googleMediaUrl(new URL(value,base).href);
+    if(!uri)throw Error('Endereço de vídeo inválido.');
+    count++;return uri;
+  }
+  const manifest=raw.split(/\r?\n/).map(line=>{
+    if(!line.trim())return line;
+    if(!line.startsWith('#'))return safe(line.trim());
+    return line.replace(/URI="([^"]+)"/g,(_,url)=>'URI="'+safe(url)+'"');
+  }).join('\n');
+  if(!count)throw Error('O Google ainda não disponibilizou segmentos de vídeo.');
+  return manifest;
+}
 function parseDownload(bytes){
   const m=child(child(child(wire(bytes),1),5),2);
   const edited=googleMediaUrl(str(field(m,5))),original=googleMediaUrl(str(field(m,6)));
@@ -201,7 +217,21 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     }
     return original?result.original:result.edited;
   }
-  return {page,image,link,linkForKey,scanStorage};
+  async function manifestForKey(key){
+    if(typeof key!=='string'||!keyPattern.test(key))throw Error('Mídia inválida.');
+    const base='https://lh3.googleusercontent.com/p/'+key+'%3Dmm%2Chls-vm';
+    let response=await request(base,{method:'POST'});
+    for(let i=0;i<3&&[301,302,303,307,308].includes(response.status);i++){
+      const target=googleMediaUrl(new URL(response.headers.get('location')||'',base).href);await response.body?.cancel();
+      if(!target)throw Error('Manifesto indisponível.');
+      response=await request(target,{},false);
+    }
+    if(!response.ok){await response.body?.cancel();throw Error('Manifesto HTTP '+response.status);}
+    const manifest=(await bounded(response,2*1024*1024)).toString('utf8');
+    return validateManifest(manifest,response.url||base);
+  }
+  const knownKey=key=>typeof key==='string'&&media.has(crypto.createHash('sha256').update(key).digest('hex').slice(0,32));
+  return {page,image,link,linkForKey,manifestForKey,knownKey,scanStorage};
 }
-module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl};
+module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl,validateManifest};
 

@@ -29,7 +29,7 @@ let busy=false;
 const mediaExt=new Set(['.jpg','.jpeg','.png','.gif','.webp','.heic','.heif','.avif','.bmp','.tif','.tiff','.dng','.mp4','.mov','.m4v','.webm','.avi','.mkv','.mpg','.mpeg','.3gp','.mts','.m2ts']);
 const originHeader=req=>!req.headers.origin || (process.env.RENDER_EXTERNAL_URL ? req.headers.origin===process.env.RENDER_EXTERNAL_URL : ['http://'+req.headers.host,'https://'+req.headers.host].includes(req.headers.origin));
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));}
-function security(res){res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.googleusercontent.com; media-src 'self' https://*.googleusercontent.com https://*.googlevideo.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");}
+function security(res){res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.googleusercontent.com; media-src 'self' blob: https://*.googleusercontent.com https://*.googlevideo.com; connect-src 'self' https://*.googleusercontent.com https://*.googlevideo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");}
 function authenticated(req,res){
   if(!password){json(res,503,{error:'Configure APP_PASSWORD no Render.'});return false;}
   const a=Buffer.from(req.headers.authorization||''),b=Buffer.from('Basic '+Buffer.from('owner:'+password).toString('base64'));
@@ -176,10 +176,14 @@ async function libraryMedia(req,res,url){
 }
 async function albumVideo(req,res,url){
   const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
-  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
+  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original','hls'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
   const key=viewer.getVideoKey(id);
   if(!key)return json(res,404,{error:'Atualize o álbum para recuperar o vídeo.'});
   try{
+    if(kind==='hls'){
+      const manifest=await library.manifestForKey(key);
+      res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl'});return res.end(manifest);
+    }
     const target=await library.linkForKey(key,kind==='original');
     res.writeHead(302,{Location:target});return res.end();
   }catch{return json(res,502,{error:'O Google não liberou esta versão do vídeo.'});}
@@ -203,11 +207,13 @@ async function checkLatestAlbum(albums){
   const data=await viewer.firstPage(albums[0].key,row.share_url);
   const item=data.items.find(i=>i.video);if(!item)return;
   const key=viewer.getVideoKey(item.id);
+  const reason=e=>e?.name==='TimeoutError'?'tempo esgotado':e?.name==='TypeError'?'falha de conexão':/^Manifesto HTTP \d{3}$/.test(e?.message)?e.message:e?.message==='O Google não liberou o arquivo original.'?'sem link de vídeo':e?.message==='O Google recusou a consulta.'?'consulta recusada':'indisponível';
   const checks=await Promise.all([
-    probeVideo(item.original.slice(0,-2)+'=m22').catch(()=> 'indisponível'),
-    key?library.linkForKey(key,false).then(probeVideo).catch(()=> 'indisponível'):'sem chave'
+    ...['=m22','=m18','=dv','=d'].map(s=>probeVideo(item.original.slice(0,-2)+s).catch(reason)),
+    key?library.linkForKey(key,false).then(probeVideo).catch(reason):'sem chave',
+    key?library.manifestForKey(key).then(m=>'disponível ('+m.split('\n').filter(x=>x.startsWith('#EXT-X-STREAM-INF')).length+' variantes)').catch(reason):'sem chave'
   ]);
-  console.log('Diagnóstico de vídeo do álbum recente: versão compartilhada '+checks[0]+'; versão autenticada '+checks[1]+'.');
+  console.log('Diagnóstico de vídeo do álbum recente: 720p '+checks[0]+'; 360p '+checks[1]+'; padrão '+checks[2]+'; original '+checks[3]+'; autenticado '+checks[4]+'; HLS '+checks[5]+'; chave na primeira página '+Boolean(key&&library.knownKey(key))+'.');
 }
 function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null,albumMode:job.album.mode,albumLabel:job.album.label,albumKey:job.albumKey||null};}
 function runEngine(file,localConfig,album){
@@ -306,6 +312,11 @@ const server=http.createServer(async(req,res)=>{
   if(!authenticated(req,res))return;
   try{
     if(req.method==='GET'&&url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'index.html')));}
+    if(req.method==='GET'&&url.pathname==='/assets/hls.min.js'){
+      const file=require.resolve('hls.js/dist/hls.min.js');
+      res.writeHead(200,{'Content-Type':'application/javascript; charset=utf-8'});
+      return res.end(fs.readFileSync(file));
+    }
     if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,readiness());
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/albums')return await catalogRequest(req,res);
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/album-view')return await albumViewRequest(req,res,url);

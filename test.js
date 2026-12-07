@@ -371,7 +371,7 @@ test('shared album viewer validates redirects, identifies video metadata and pag
 
 
 test('private account library reads authorized media, pagination, thumbnails and safe download links',async()=>{
- const {createReader,selectedCredential,parsePage,parseDownload,encode,wire}=require('./library-reader');
+ const {createReader,selectedCredential,parsePage,parseDownload,encode,wire,validateManifest}=require('./library-reader');
  const config='account:\n    credentials:\n    - Email=owner%40example.test&Token=privateTestToken&androidId=123&lang=en_US\n    selected: owner@example.test\n';
  assert.equal(selectedCredential(config).get('Token'),'privateTestToken');
  assert.throws(()=>selectedCredential(config.replace('androidId=123','androidId=123&token_binding_alias=ignored')),/vinculada/);
@@ -394,6 +394,7 @@ test('private account library reads authorized media, pagination, thumbnails and
    return new Response(encode({'1':{'2':[row(100),row(101,true)]}}));
   }
   if(url.startsWith('https://ap2.googleusercontent.com/gpa/'))return new Response(Buffer.from('mockjpeg'),{headers:{'Content-Type':'image/jpeg'}});
+  if(url.includes('%3Dmm%2Chls-vm')){assert.equal(opts.method,'POST');return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000\nhttps://rr1.googlevideo.com/playlist?signature=mock');}
   assert.match(url,/PhotosPrepareDownload$/);
   return new Response(encode({'1':{'5':{'2':{'5':'https://video-downloads.googleusercontent.com/example?signature=1','6':'https://video-downloads.googleusercontent.com/original?signature=2'}}}}));
  }});
@@ -404,6 +405,8 @@ test('private account library reads authorized media, pagination, thumbnails and
  await assert.rejects(()=>reader.image('not-registered',false));
  assert.match(await reader.linkForKey('AF1Qip_sharedVideo111',true),/original\?signature=2$/);
  await assert.rejects(()=>reader.linkForKey('https://evil.example/',false));
+ assert.match(await reader.manifestForKey('AF1Qip_sharedVideo111'),/#EXTM3U/);
+ assert.throws(()=>validateManifest('#EXTM3U\nhttps://evil.example/playlist','https://lh3.googleusercontent.com/'));
  assert.throws(()=>parseDownload(encode({'1':{'5':{'2':{'5':'https://evil.example/download'}}}})));
 });
 
