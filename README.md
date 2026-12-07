@@ -37,3 +37,8 @@ O player de vídeos tem barra de tempo própria, botões de ±10 segundos, tela 
 ## Biblioteca da conta
 
 A aba **Fotos** consulta a biblioteca da conta selecionada no GoToHP, inclusive arquivos fora de álbuns, em modo somente leitura e com paginação. Utiliza o protocolo de leitura documentado no código de [GPMC](https://github.com/xob0t/gpmc), commit 94b1b267ca6819da542d4330a7dd216747eb0437 (MIT), e a configuração da conta já existente. Nenhum álbum é compartilhado ou criado, credenciais não são devolvidas pela API e os arquivos originais não são guardados no Render. A visualização de arquivos privados usa miniaturas autenticadas e links de mídia temporários; as versões 360p/720p/1080p continuam disponíveis nos álbuns compartilhados conforme o Google oferecer. Não inclui lixeira, itens arquivados ou pasta trancada. A API de leitura é não oficial e pode mudar.
+
+
+## Uso de armazenamento
+
+Na aba **Armazenamento**, o aplicativo percorre as páginas da biblioteca em modo somente leitura e soma os campos de tamanho e cobrança disponíveis por item no protocolo GPMC. Nenhuma mídia é baixada para calcular. O resultado indica cobertura, progresso e falhas: tamanhos ausentes não são presumidos; valores parciais são rotulados. A estimativa de cobrança não corresponde ao total oficial do Google One (que engloba Drive, Gmail e outros serviços). A soma inclui itens arquivados acessíveis, mas exclui lixeira e pasta trancada; o cálculo é mantido em memória até a próxima atualização/reinicialização.

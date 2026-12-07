@@ -53,24 +53,30 @@ const field=(map,id)=>map.get(id)?.[0];
 const child=(map,id)=>wire(field(map,id));
 const str=v=>Buffer.isBuffer(v)?v.toString('utf8'):'';
 const num=v=>typeof v==='bigint'&&v<=BigInt(Number.MAX_SAFE_INTEGER)?Number(v):0;
-function parsePage(bytes){
+const bytesNumber=v=>typeof v==='bigint'&&v>=0n&&v<=BigInt(Number.MAX_SAFE_INTEGER)?Number(v):null;
+function parsePage(bytes,{includeArchived=false}={}){
   const envelope=wire(bytes),root=child(envelope,1);
   if(!envelope.has(1))throw Error('O Google não retornou uma biblioteca reconhecível.');
-  const items=[];
+  const items=[];let unparsed=0;
   for(const b of root.get(2)||[]){
     try{
       const row=wire(b),key=str(field(row,1)),meta=child(row,2),kind=child(row,5);
-      if(!keyPattern.test(key))continue;
-      if(num(field(child(meta,16),3))||num(field(child(meta,29),1))===1||num(field(child(meta,39),1))===1)continue;
+      if(!keyPattern.test(key)){unparsed++;continue;}
+      const archived=num(field(child(meta,29),1))===1;
+      if(num(field(child(meta,16),3))||(!includeArchived&&archived)||num(field(child(meta,39),1))===1)continue;
       const title=str(field(meta,4)).slice(0,250),video=kind.has(3)||videoExt.test(title);
-      if(!video&&!kind.has(2)&&!photoExt.test(title))continue;
+      if(!video&&!kind.has(2)&&!photoExt.test(title)){unparsed++;continue;}
       const id=crypto.createHash('sha256').update(key).digest('hex').slice(0,32);
-      items.push({id,key,title:title|| (video?'Vídeo':'Foto'),video,timestamp:num(field(meta,7))});
-    }catch{/* Unknown item structure; never emit credential or media data in logs. */}
+      const size=bytesNumber(field(meta,10)),quota=child(meta,35);
+      // The protobuf quota submessage omits default-zero charged bytes.
+      // If the entire submessage is absent its charge is unknown, not zero.
+      const charged=quota.has(2)?bytesNumber(field(quota,2)):(quota.size?0:null);
+      items.push({id,key,title:title|| (video?'Vídeo':'Foto'),video,timestamp:num(field(meta,7)),sizeBytes:size>0?size:null,chargedBytes:charged,archived});
+    }catch{unparsed++;/* Never log media data or credentials. */}
   }
   const cursor=str(field(root,1));
   if(cursor.length>65536)throw Error('Página inválida.');
-  return {items,cursor};
+  return {items,cursor,unparsed};
 }
 function googleMediaUrl(value){
   try{const u=new URL(value);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&(/^[a-z0-9.-]+\.googleusercontent\.com$/.test(u.hostname)||/^[a-z0-9.-]+\.googlevideo\.com$/.test(u.hostname)))return u.href;}catch{}
@@ -140,6 +146,35 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     const items=pending.slice(0,60).map(publicItem),rest=pending.slice(60);
     return {items,next:rest.length||cursor?saveCursor({pending:rest,cursor,initial:false}):null};
   }
+  async function scanStorage(onProgress=()=>{},limits={}){
+    const started=clock(),maxPages=limits.maxPages??5000,maxItems=limits.maxItems??250000,maxMillis=limits.maxMillis??10*60*1000;
+    let cursor=null,initial=true,totalBytes=0,chargedBytes=0,items=0,photos=0,videos=0,sizeKnown=0,chargedKnown=0,unparsed=0,pages=0;
+    const seen=new Set(),seenCursors=new Set();
+    function report(state,reason=''){
+      const result={state,reason,totalBytes,chargedBytes,items,photos,videos,sizeKnown,chargedKnown,unparsed,pages,updatedAt:clock()};
+      onProgress(result);return result;
+    }
+    report('running');
+    try{
+      while(initial||cursor){
+        if(pages>=maxPages||clock()-started>=maxMillis)return report('partial','A consulta atingiu o limite de segurança. Os valores abaixo são parciais.');
+        const body=structuredClone(initial?protocol.first:protocol.next);
+        if(!initial)body['1']['4']=cursor;
+        const result=parsePage(await rpc(LIB,body),{includeArchived:true});
+        initial=false;pages++;unparsed+=result.unparsed;
+        for(const m of result.items){
+          if(seen.has(m.id))continue;
+          if(items>=maxItems)return report('partial','A consulta atingiu o limite de arquivos. Os valores abaixo são parciais.');
+          seen.add(m.id);items++;if(m.video)videos++;else photos++;
+          if(m.sizeBytes!==null){if(!Number.isSafeInteger(totalBytes+m.sizeBytes))return report('partial','Total acima do limite de cálculo.');totalBytes+=m.sizeBytes;sizeKnown++;}
+          if(m.chargedBytes!==null){if(!Number.isSafeInteger(chargedBytes+m.chargedBytes))return report('partial','Total acima do limite de cálculo.');chargedBytes+=m.chargedBytes;chargedKnown++;}
+        }
+        cursor=result.cursor;report('running');
+        if(cursor){const digest=crypto.createHash('sha256').update(cursor).digest('hex');if(seenCursors.has(digest))return report('partial','O Google repetiu uma página da biblioteca. Tente atualizar.');seenCursors.add(digest);}
+      }
+      return report('complete');
+    }catch{return report(pages?'partial':'error',pages?'A consulta foi interrompida. Os dados exibidos são parciais.':'Não foi possível consultar o armazenamento. Confira a conta e tente atualizar.');}
+  }
   function getItem(id){const m=media.get(id);if(!m||m.expiry<clock())throw Error('Item expirado. Atualize a biblioteca.');return m;}
   async function image(id,large){
     const m=getItem(id),size=large?1800:420;
@@ -162,6 +197,7 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     }
     return original?result.original:result.edited;
   }
-  return {page,image,link};
+  return {page,image,link,scanStorage};
 }
 module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl};
+

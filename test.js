@@ -21,6 +21,8 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   assert.equal((await fetch(base+'/')).status,401);
   assert.equal((await fetch(base+'/api/albums')).status,401);
   assert.equal((await fetch(base+'/api/library')).status,401);
+  assert.equal((await fetch(base+'/api/storage')).status,401);
+  assert.equal((await fetch(base+'/api/storage',{headers:{Authorization:auth}})).status,403);
   assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=thumb')).status,401);
   assert.equal((await fetch(base+'/api/library',{headers:{Authorization:auth}})).status,403);
   assert.equal((await fetch(base+'/api/library/media/invalid?kind=thumb',{headers:{Authorization:auth}})).status,400);
@@ -144,6 +146,9 @@ test('saved albums migrate to the server, reload on a new browser and require no
       Option:class {constructor(label,value){this.label=label;this.value=value;}},
       localStorage,URL,
       fetch:async (url,opts)=>{
+        if(url.startsWith('/api/storage')){
+          return {ok:true,json:async()=>({state:'complete',items:4,photos:3,videos:1,totalBytes:6500000000,chargedBytes:1500000000,sizeKnown:3,chargedKnown:3,unparsed:0})};
+        }
         if(url.startsWith('/api/library')){
           const id='a'.repeat(32),base='/api/library/media/'+id;
           return {ok:true,json:async()=>({items:[{id,title:'Vídeo privado',private:true,video:true,thumb:base+'?kind=thumb',src:base+'?kind=play',original:base+'?kind=original'}],next:null})};
@@ -183,6 +188,13 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.match(page.e('album-notice').textContent,/salvo permanentemente/);
   assert.equal(remote.get(id).label,'Filmes');
   assert.equal(page.e('album-registration').hidden,true);
+  page.e('nav-storage').onclick();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(page.e('storage-page').hidden,false);
+  assert.equal(page.e('storage-bytes').textContent,'6,5 GB');
+  assert.equal(page.e('storage-charged').textContent,'1,5 GB');
+  assert.equal(page.e('storage-count').textContent,'4');
+  assert.match(page.e('storage-size-note').textContent,/Soma parcial/);
   page.e('nav-photos').onclick();
   await new Promise(r=>setImmediate(r));
   assert.equal(page.e('photos-page').hidden,false);
@@ -374,4 +386,35 @@ test('private account library reads authorized media, pagination, thumbnails and
  assert.match(await reader.link(first.items[0].id,false),/^https:\/\/video-downloads\.googleusercontent\.com\//);
  await assert.rejects(()=>reader.image('not-registered',false));
  assert.throws(()=>parseDownload(encode({'1':{'5':{'2':{'5':'https://evil.example/download'}}}})));
+});
+
+
+
+test('storage scan totals every unique readable item, includes archived items, excludes trash and marks missing sizes',async()=>{
+ const {createReader,encode,wire}=require('./library-reader');
+ const config='account:\n    credentials:\n    - Email=test%40example.test&Token=mockToken\n    selected: test@example.test\n';
+ const now=Date.now();
+ const row=(n,meta={},video=false)=>({'1':'AF1Qip_storageItem'+String(n).padStart(3,'0'),'2':{'4':video?'video.mp4':'photo.jpg',...meta},'5':video?{'3':{}}:{'2':{}}});
+ const a=row(1,{'10':3000000000,'35':{'3':2}},true), b=row(2,{'10':1000000000,'35':{'2':500000000}}), archived=row(3,{'10':2500000000,'35':{'2':1000000000},'29':{'1':1}});
+ const missing=row(4),trash=row(5,{'10':9999999999,'16':{'3':1}}),locked=row(6,{'10':9999999999,'39':{'1':1}});
+ let calls=0,progress=[];
+ const reader=createReader('unused',{readConfig:async()=>config,clock:()=>now,fetcher:async(url,opts)=>{
+   if(url==='https://android.googleapis.com/auth')return new Response('Auth=mockAccessToken\nExpiry='+Math.floor(now/1000+3600));
+   assert.match(url,/18047484249733410717$/);
+   assert.equal(opts.headers.Authorization,'Bearer mockAccessToken');
+   calls++;
+   if(calls===1)return new Response(encode({'1':{'1':'nextStoragePage','2':[a,b,trash]}}));
+   const root=wire(wire(opts.body).get(1)[0]);
+   assert.equal(root.get(4)[0].toString(),'nextStoragePage');
+   return new Response(encode({'1':{'2':[a,archived,missing,locked]}}));
+ }});
+ const result=await reader.scanStorage(x=>progress.push(x));
+ assert.equal(result.state,'complete');assert.equal(result.pages,2);assert.equal(result.items,4);
+ assert.equal(result.totalBytes,6500000000);assert.equal(result.chargedBytes,1500000000);
+ assert.equal(result.sizeKnown,3);assert.equal(result.chargedKnown,3);
+ assert.equal(result.photos,3);assert.equal(result.videos,1);assert.equal(progress[0].state,'running');
+ assert.equal(progress.at(-1).state,'complete');
+ assert.ok(!JSON.stringify(result).includes('AF1Qip_storageItem'));
+ const limited=createReader('unused',{readConfig:async()=>config,clock:()=>now,fetcher:async(url)=>url.includes('/auth')?new Response('Auth=mockAccessToken\nExpiry='+Math.floor(now/1000+3600)):new Response(encode({'1':{'1':'sameCursor','2':[a]}}))});
+ const partial=await limited.scanStorage(()=>{});assert.equal(partial.state,'partial');assert.equal(partial.items,1);assert.equal(partial.totalBytes,3000000000);
 });
