@@ -9,7 +9,7 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const albumStore=require('./album-store');
 const viewer=require('./shared-viewer');
-const {createReader}=require('./library-reader');
+const {createReader,googleMediaUrl}=require('./library-reader');
 
 const password=process.env.APP_PASSWORD;
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
@@ -174,6 +174,41 @@ async function libraryMedia(req,res,url){
     finally{releaseLibraryImage();}
   }catch{return json(res,502,{error:'O Google não disponibilizou esta mídia. Atualize a biblioteca.'});}
 }
+async function albumVideo(req,res,url){
+  const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
+  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
+  const key=viewer.getVideoKey(id);
+  if(!key)return json(res,404,{error:'Atualize o álbum para recuperar o vídeo.'});
+  try{
+    const target=await library.linkForKey(key,kind==='original');
+    res.writeHead(302,{Location:target});return res.end();
+  }catch{return json(res,502,{error:'O Google não liberou esta versão do vídeo.'});}
+}
+// Check just the first video of the most recently registered album, without
+// downloading the video or logging its URL, key or other account data.
+async function probeVideo(url){
+  for(let i=0;i<4;i++){
+    if(!googleMediaUrl(url))return 'endereço indisponível';
+    const response=await fetch(url,{headers:{Range:'bytes=0-1023'},redirect:'manual',signal:AbortSignal.timeout(12000)});
+    const next=response.headers.get('location'),type=response.headers.get('content-type')||'';
+    await response.body?.cancel();
+    if([301,302,303,307,308].includes(response.status)&&next){url=new URL(next,url).href;continue;}
+    return String(response.status)+'/'+(/^video\//i.test(type)?'vídeo':/^application\/octet-stream/i.test(type)?'binário':'outro');
+  }
+  return 'redirecionamento indisponível';
+}
+async function checkLatestAlbum(albums){
+  if(!albums.length||!fs.existsSync(config))return;
+  const row=await albumStore.getShare(albums[0].key);if(!row?.share_url)return;
+  const data=await viewer.firstPage(albums[0].key,row.share_url);
+  const item=data.items.find(i=>i.video);if(!item)return;
+  const key=viewer.getVideoKey(item.id);
+  const checks=await Promise.all([
+    probeVideo(item.original.slice(0,-2)+'=m22').catch(()=> 'indisponível'),
+    key?library.linkForKey(key,false).then(probeVideo).catch(()=> 'indisponível'):'sem chave'
+  ]);
+  console.log('Diagnóstico de vídeo do álbum recente: versão compartilhada '+checks[0]+'; versão autenticada '+checks[1]+'.');
+}
 function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null,albumMode:job.album.mode,albumLabel:job.album.label,albumKey:job.albumKey||null};}
 function runEngine(file,localConfig,album){
   return new Promise((resolve,reject)=>{
@@ -274,6 +309,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,readiness());
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/albums')return await catalogRequest(req,res);
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/album-view')return await albumViewRequest(req,res,url);
+    if(req.method==='GET'&&url.pathname.startsWith('/api/album-video/'))return await albumVideo(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/storage')return storageRequest(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/library')return await libraryRequest(req,res,url);
     if(req.method==='GET'&&url.pathname.startsWith('/api/library/media/'))return await libraryMedia(req,res,url);
@@ -289,7 +325,7 @@ server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
   if(fs.existsSync(config)&&process.env.LIBRARY_SKIP_WARMUP!=='1'){
     libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
   }
-  if(albumStore.available())albumStore.list().then(()=>console.log('Catálogo permanente de álbuns conectado.'),()=>console.warn('Catálogo permanente de álbuns indisponível.'));
+  if(albumStore.available())albumStore.list().then(albums=>{console.log('Catálogo permanente de álbuns conectado.');if(process.env.LIBRARY_SKIP_WARMUP!=='1')checkLatestAlbum(albums).catch(()=>console.warn('Diagnóstico de vídeo do álbum recente indisponível.'));},()=>console.warn('Catálogo permanente de álbuns indisponível.'));
 });
 
 

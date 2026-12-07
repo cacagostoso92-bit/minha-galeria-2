@@ -157,7 +157,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
           const key=new URL(url,'https://gallery.example').searchParams.get('album');
           if(opts.method==='POST')viewerLinks.set(key,JSON.parse(opts.body).link);
           const base='https://lh3.googleusercontent.com/pw/videoTest123456';
-          return {ok:true,json:async()=>viewerLinks.has(key)?{configured:true,items:[{id:'123',thumb:base+'=w440-h320-c',src:base+'=dv',original:base+'=d',video:true}]}:{configured:false,items:[]}};
+          return {ok:true,json:async()=>viewerLinks.has(key)?{configured:true,items:[{id:'a'.repeat(24),thumb:base+'=w440-h320-c',src:base+'=dv',original:base+'=d',video:true,fallback:true}]}:{configured:false,items:[]}};
         }
         if(url==='/api/albums'){
           if(offline)throw Error('offline');
@@ -271,6 +271,23 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.equal(hd.currentTime,55);assert.equal(hd.controls,false);assert.equal(hd.volume,0.4);assert.equal(page.e('video-quality').value,'1080');
   assert.match(page.e('viewer-player-note').textContent,/indisponível/);
 
+  // If the shared transcoded versions fail, keep the play request and use
+  // only the server-registered fallback, not an arbitrary media key.
+  page.e('viewer-close').onclick();
+  page.e('viewer-grid').children[0].onclick();
+  page.e('video-play').onclick();
+  for(const suffix of ['=m22','=m37','=m18']){
+    const candidate=page.e('viewer-content').children[0];assert.ok(candidate.src.endsWith(suffix));
+    candidate.onerror();
+  }
+  const authenticated=page.e('viewer-content').children[0];
+  assert.equal(authenticated.src,'/api/album-video/'+'a'.repeat(24)+'?kind=play');
+  let started=false;
+  authenticated.play=()=>{started=true;return Promise.resolve();};
+  authenticated.duration=150;authenticated.paused=true;authenticated.currentTime=0;
+  authenticated.onloadedmetadata();
+  assert.equal(started,true);
+  assert.equal(page.e('video-seek').disabled,false);
   assert.equal(page.e('viewer-modal').hidden,false);
   page.e('viewer-close').onclick();
   assert.equal(page.e('viewer-modal').hidden,true);
@@ -321,11 +338,11 @@ test('saved albums migrate to the server, reload on a new browser and require no
 
 
 test('shared album viewer validates redirects, identifies video metadata and paginates',async()=>{
-  const {shareUrl,firstPage,nextPage}=require('./shared-viewer');
+  const {shareUrl,firstPage,nextPage,getVideoKey}=require('./shared-viewer');
   const id='AF1Qip_sharedAlbum123',url='https://photos.google.com/share/'+id+'?key=secretKey123';
   const short='https://photos.app.goo.gl/ShareExample';
   const photo=['photo',['https://lh3.googleusercontent.com/pw/photoTest123456',640,480]];
-  const video=['video',['https://lh3.googleusercontent.com/pw/videoTest123456',1280,720],null,{'76647426':[20000]}];
+  const video=['AF1Qip_sharedVideo111',['https://lh3.googleusercontent.com/pw/videoTest123456',1280,720],null,{'76647426':[20000]}];
   const next=['photo2',['https://lh3.googleusercontent.com/pw/secondPhoto12345',640,480]];
   const cursor='AH_uQ_testcursor1234567890123456789';
   const payload=[null,[photo,video],cursor,[id,'Álbum de teste']];
@@ -341,7 +358,7 @@ test('shared album viewer validates redirects, identifies video metadata and pag
   for(const bad of ['http://photos.app.goo.gl/ShareExample','https://photos.app.goo.gl.evil.test/ShareExample','https://photos.google.com/album/'+id,'https://user@photos.app.goo.gl/ShareExample','http://127.0.0.1/'])assert.throws(()=>shareUrl(bad));
   const page=await firstPage(id,short,fetcher);
   assert.equal(page.items.length,2);assert.equal(page.items[0].video,false);assert.equal(page.items[1].video,true);assert.match(page.items[1].src,/=dv$/);
-  assert.ok(page.next);assert.ok(!JSON.stringify(page).includes('secretKey123'));
+  assert.ok(page.next);assert.ok(!JSON.stringify(page).includes('secretKey123'));assert.ok(!JSON.stringify(page).includes('AF1Qip_sharedVideo111'));assert.equal(page.items[1].fallback,true);assert.equal(getVideoKey(page.items[1].id),'AF1Qip_sharedVideo111');assert.equal(getVideoKey(page.items[0].id),null);
   const second=await nextPage(id,page.next,fetcher);assert.equal(second.items.length,1);assert.equal(second.next,null);
   await assert.rejects(()=>nextPage('AF1Qip_otherAlbum123',page.next,fetcher));
   await assert.rejects(()=>firstPage(id,short,async()=>new Response(null,{status:302,headers:{location:'http://127.0.0.1/'}})));
@@ -385,6 +402,8 @@ test('private account library reads authorized media, pagination, thumbnails and
  assert.equal((await reader.image(first.items[0].id,false)).type,'image/jpeg');
  assert.match(await reader.link(first.items[0].id,false),/^https:\/\/video-downloads\.googleusercontent\.com\//);
  await assert.rejects(()=>reader.image('not-registered',false));
+ assert.match(await reader.linkForKey('AF1Qip_sharedVideo111',true),/original\?signature=2$/);
+ await assert.rejects(()=>reader.linkForKey('https://evil.example/',false));
  assert.throws(()=>parseDownload(encode({'1':{'5':{'2':{'5':'https://evil.example/download'}}}})));
 });
 

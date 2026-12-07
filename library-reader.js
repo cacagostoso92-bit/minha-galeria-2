@@ -189,15 +189,19 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     return {bytes:await bounded(r,6*1024*1024),type};
   }
   async function link(id,original){
-    const m=getItem(id);let result=links.get(id);
+    return linkForKey(getItem(id).key,original);
+  }
+  async function linkForKey(key,original){
+    if(typeof key!=='string'||!keyPattern.test(key))throw Error('Mídia inválida.');
+    const id=crypto.createHash('sha256').update(key).digest('hex');let result=links.get(id);
     if(!result||result.expiry<clock()){
-      const body=structuredClone(protocol.download);body['1']['1']['1']=m.key;
+      const body=structuredClone(protocol.download);body['1']['1']['1']=key;
       result={...parseDownload(await rpc(DOWNLOAD,body)),expiry:clock()+2*60*1000};
       while(links.size>=100)links.delete(links.keys().next().value);links.set(id,result);
     }
     return original?result.original:result.edited;
   }
-  return {page,image,link,scanStorage};
+  return {page,image,link,linkForKey,scanStorage};
 }
 module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl};
 
