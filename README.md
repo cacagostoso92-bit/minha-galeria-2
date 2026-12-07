@@ -32,3 +32,8 @@ Abra um álbum na galeria e selecione **Ver fotos e vídeos**. Na primeira vez, 
 
 
 O player de vídeos tem barra de tempo própria, botões de ±10 segundos, tela cheia e escolha de resolução (360p, 720p, 1080p ou original quando fornecidos pelo Google). As versões são tentadas diretamente no navegador; se uma qualidade falhar, o player tenta recuperar a anterior e mantém a posição quando o vídeo permite busca. A resolução exibida vem dos metadados reais do vídeo, e não apenas do nome da opção. Não ocupa espaço no Render.
+
+
+## Biblioteca da conta
+
+A aba **Fotos** consulta a biblioteca da conta selecionada no GoToHP, inclusive arquivos fora de álbuns, em modo somente leitura e com paginação. Utiliza o protocolo de leitura documentado no código de [GPMC](https://github.com/xob0t/gpmc), commit 94b1b267ca6819da542d4330a7dd216747eb0437 (MIT), e a configuração da conta já existente. Nenhum álbum é compartilhado ou criado, credenciais não são devolvidas pela API e os arquivos originais não são guardados no Render. A visualização de arquivos privados usa miniaturas autenticadas e links de mídia temporários; as versões 360p/720p/1080p continuam disponíveis nos álbuns compartilhados conforme o Google oferecer. Não inclui lixeira, itens arquivados ou pasta trancada. A API de leitura é não oficial e pode mudar.

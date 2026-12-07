@@ -20,6 +20,10 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   assert.equal(health.status,200);
   assert.equal((await fetch(base+'/')).status,401);
   assert.equal((await fetch(base+'/api/albums')).status,401);
+  assert.equal((await fetch(base+'/api/library')).status,401);
+  assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=thumb')).status,401);
+  assert.equal((await fetch(base+'/api/library',{headers:{Authorization:auth}})).status,403);
+  assert.equal((await fetch(base+'/api/library/media/invalid?kind=thumb',{headers:{Authorization:auth}})).status,400);
   const catalog=await fetch(base+'/api/albums',{headers:{Authorization:auth}}).then(r=>r.json());
   assert.equal(catalog.available,false);
   assert.equal((await fetch(base+'/api/albums',{method:'POST',headers:{Authorization:auth},body:'{}'})).status,403);
@@ -140,6 +144,10 @@ test('saved albums migrate to the server, reload on a new browser and require no
       Option:class {constructor(label,value){this.label=label;this.value=value;}},
       localStorage,URL,
       fetch:async (url,opts)=>{
+        if(url.startsWith('/api/library')){
+          const id='a'.repeat(32),base='/api/library/media/'+id;
+          return {ok:true,json:async()=>({items:[{id,title:'Vídeo privado',private:true,video:true,thumb:base+'?kind=thumb',src:base+'?kind=play',original:base+'?kind=original'}],next:null})};
+        }
         if(url.startsWith('/api/album-view?')){
           const key=new URL(url,'https://gallery.example').searchParams.get('album');
           if(opts.method==='POST')viewerLinks.set(key,JSON.parse(opts.body).link);
@@ -175,6 +183,15 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.match(page.e('album-notice').textContent,/salvo permanentemente/);
   assert.equal(remote.get(id).label,'Filmes');
   assert.equal(page.e('album-registration').hidden,true);
+  page.e('nav-photos').onclick();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(page.e('photos-page').hidden,false);
+  assert.equal(page.e('library-grid').children.length,1);
+  page.e('library-grid').children[0].onclick();
+  const privateVideo=page.e('viewer-content').children[0];
+  assert.match(privateVideo.src,/kind=play$/);
+  assert.equal(privateVideo.controls,false);
+  page.e('viewer-close').onclick();
   // Album cards show saved albums and take the user straight to upload.
   page.e('nav-albums').onclick();
   assert.equal(page.e('albums-page').hidden,false);
@@ -321,3 +338,40 @@ test('shared album viewer validates redirects, identifies video metadata and pag
 
 
 
+
+
+
+test('private account library reads authorized media, pagination, thumbnails and safe download links',async()=>{
+ const {createReader,selectedCredential,parsePage,parseDownload,encode,wire}=require('./library-reader');
+ const config='account:\n    credentials:\n    - Email=owner%40example.test&Token=privateTestToken&androidId=123&lang=en_US\n    selected: owner@example.test\n';
+ assert.equal(selectedCredential(config).get('Token'),'privateTestToken');
+ assert.throws(()=>selectedCredential(config.replace('androidId=123','androidId=123&token_binding_alias=ignored')),/vinculada/);
+ const now=Date.now();
+ const row=(n,video=false,extra={})=>({'1':'AF1Qip_testMediaKey'+String(n).padStart(3,'0'),'2':{'4':video?'video.mp4':'photo.jpg','7':now,...extra},'5':video?{'3':{'4':{'1':1000}}}:{'2':{}}});
+ const raw=encode({'1':{'1':'opaqueUpstreamCursor','2':[...Array.from({length:65},(_,i)=>row(i,i===0)),row(99,false,{'29':{'1':1}}),row(98,false,{'16':{'3':1}}),row(97,false,{'39':{'1':1}})]}});
+ assert.equal(parsePage(raw).items.length,65);
+ assert.equal(parsePage(raw).items[0].video,true);
+ let calls=0,authCalls=0;
+ const reader=createReader('unused',{readConfig:async()=>config,clock:()=>now,fetcher:async(url,opts)=>{
+  if(url==='https://android.googleapis.com/auth'){
+   authCalls++;assert.equal(opts.body.get('Token'),'privateTestToken');
+   return new Response('Auth=privateAccessToken\nExpiry='+Math.floor(now/1000+3600));
+  }
+  assert.equal(opts.headers.Authorization,'Bearer privateAccessToken');
+  if(url.includes('18047484249733410717')){
+   calls++;
+   if(calls===1)return new Response(raw);
+   const root=wire(wire(opts.body).get(1)[0]);assert.equal(root.get(4)[0].toString(),'opaqueUpstreamCursor');
+   return new Response(encode({'1':{'2':[row(100),row(101,true)]}}));
+  }
+  if(url.startsWith('https://ap2.googleusercontent.com/gpa/'))return new Response(Buffer.from('mockjpeg'),{headers:{'Content-Type':'image/jpeg'}});
+  assert.match(url,/PhotosPrepareDownload$/);
+  return new Response(encode({'1':{'5':{'2':{'5':'https://video-downloads.googleusercontent.com/example?signature=1','6':'https://video-downloads.googleusercontent.com/original?signature=2'}}}}));
+ }});
+ const first=await reader.page();assert.equal(first.items.length,60);assert.ok(first.next);assert.ok(!JSON.stringify(first).includes('privateAccessToken'));assert.ok(!JSON.stringify(first).includes('opaqueUpstreamCursor'));assert.ok(!JSON.stringify(first).includes('AF1Qip_testMediaKey'));
+ const second=await reader.page(first.next);assert.equal(second.items.length,7);assert.equal(second.next,null);assert.equal(authCalls,1);assert.equal(calls,2);
+ assert.equal((await reader.image(first.items[0].id,false)).type,'image/jpeg');
+ assert.match(await reader.link(first.items[0].id,false),/^https:\/\/video-downloads\.googleusercontent\.com\//);
+ await assert.rejects(()=>reader.image('not-registered',false));
+ assert.throws(()=>parseDownload(encode({'1':{'5':{'2':{'5':'https://evil.example/download'}}}})));
+});

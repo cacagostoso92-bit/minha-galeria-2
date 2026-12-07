@@ -9,10 +9,19 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const albumStore=require('./album-store');
 const viewer=require('./shared-viewer');
+const {createReader}=require('./library-reader');
 
 const password=process.env.APP_PASSWORD;
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
 const config=process.env.GOTOHP_CONFIG_PATH || '/etc/secrets/gotohp.config';
+const library=createReader(config);
+let firstLibrary=null,libraryInFlight=null;
+async function libraryFirst(refresh=false){
+  if(libraryInFlight)return libraryInFlight;
+  if(!refresh&&firstLibrary&&Date.now()-firstLibrary.time<60000)return firstLibrary.data;
+  libraryInFlight=library.page().then(data=>{firstLibrary={data,time:Date.now()};return data;}).finally(()=>{libraryInFlight=null;});
+  return libraryInFlight;
+}
 const maxBytes=4*1024*1024*1024;
 const reserveBytes=128*1024*1024;
 const jobs=new Map();
@@ -118,6 +127,38 @@ async function albumViewRequest(req,res,url){
   catch{return json(res,503,{error:'Não foi possível salvar o link no catálogo.'});}
   return json(res,200,page);
 }
+async function libraryRequest(req,res,url){
+  if(!originHeader(req)||req.headers['x-album-request']!=='1')return json(res,403,{error:'Solicitação inválida.'});
+  try{
+    const cursor=url.searchParams.get('page');
+    if(cursor&&!/^[a-f0-9-]{36}$/.test(cursor))return json(res,400,{error:'Página inválida.'});
+    return json(res,200,cursor?await library.page(cursor):await libraryFirst(url.searchParams.get('refresh')==='1'));
+  }catch{return json(res,502,{error:'Não foi possível consultar a biblioteca do Google Fotos. Confira a conta do GoToHP e tente Atualizar.'});}
+}
+let libraryImages=0;
+const libraryImageQueue=[];
+async function reserveLibraryImage(req){
+  if(libraryImages>=8){
+    if(libraryImageQueue.length>=100)throw Error('Fila cheia');
+    await new Promise(resolve=>libraryImageQueue.push(resolve));
+  }else libraryImages++;
+  if(req.destroyed){releaseLibraryImage();throw Error('Solicitação encerrada');}
+}
+function releaseLibraryImage(){const next=libraryImageQueue.shift();if(next)next();else libraryImages--;}
+
+async function libraryMedia(req,res,url){
+  const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
+  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
+  try{
+    if(kind==='play'||kind==='original'){
+      const target=await library.link(id,kind==='original');
+      res.writeHead(302,{Location:target});return res.end();
+    }
+    await reserveLibraryImage(req);
+    try{const image=await library.image(id,kind==='photo');res.writeHead(200,{'Content-Type':image.type,'Content-Length':image.bytes.length});return res.end(image.bytes);}
+    finally{releaseLibraryImage();}
+  }catch{return json(res,502,{error:'O Google não disponibilizou esta mídia. Atualize a biblioteca.'});}
+}
 function view(job){return {id:job.id,name:job.name,size:job.size,state:job.state,message:job.message,createdAt:job.createdAt,finishedAt:job.finishedAt||null,albumMode:job.album.mode,albumLabel:job.album.label,albumKey:job.albumKey||null};}
 function runEngine(file,localConfig,album){
   return new Promise((resolve,reject)=>{
@@ -218,6 +259,8 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,readiness());
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/albums')return await catalogRequest(req,res);
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/album-view')return await albumViewRequest(req,res,url);
+    if(req.method==='GET'&&url.pathname==='/api/library')return await libraryRequest(req,res,url);
+    if(req.method==='GET'&&url.pathname.startsWith('/api/library/media/'))return await libraryMedia(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/jobs')return json(res,200,[...jobs.values()].map(view).reverse());
     if(req.method==='GET'&&url.pathname.startsWith('/api/jobs/')){const job=jobs.get(url.pathname.slice(10));return job?json(res,200,view(job)):json(res,404,{error:'Envio não encontrado (o servidor pode ter reiniciado).'});}
     if(req.method==='POST'&&url.pathname==='/api/upload')return await upload(req,res);
@@ -227,6 +270,10 @@ const server=http.createServer(async(req,res)=>{
 server.requestTimeout=90*60*1000;
 server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
   console.log('Minha Galeria iniciada.');
+  if(fs.existsSync(config)&&process.env.LIBRARY_SKIP_WARMUP!=='1'){
+    libraryFirst().then(data=>console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.'),e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
+  }
   if(albumStore.available())albumStore.list().then(()=>console.log('Catálogo permanente de álbuns conectado.'),()=>console.warn('Catálogo permanente de álbuns indisponível.'));
 });
+
 
