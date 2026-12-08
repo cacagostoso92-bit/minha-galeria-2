@@ -24,6 +24,8 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   assert.equal((await fetch(base+'/api/storage')).status,401);
   assert.equal((await fetch(base+'/api/storage',{headers:{Authorization:auth}})).status,403);
   assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=thumb')).status,401);
+  assert.equal((await fetch(base+'/api/video-stream/'+'a'.repeat(32))).status,401);
+  assert.equal((await fetch(base+'/api/video-stream/'+'a'.repeat(32),{headers:{Authorization:auth}})).status,404);
   assert.equal((await fetch(base+'/api/library',{headers:{Authorization:auth}})).status,403);
   assert.equal((await fetch(base+'/api/library/media/invalid?kind=thumb',{headers:{Authorization:auth}})).status,400);
   const catalog=await fetch(base+'/api/albums',{headers:{Authorization:auth}}).then(r=>r.json());
@@ -217,6 +219,18 @@ test('saved albums migrate to the server, reload on a new browser and require no
   let privateStarted=false;privateFallback.play=()=>{privateStarted=true;return Promise.resolve();};
   privateFallback.duration=120;privateFallback.paused=true;privateFallback.onloadedmetadata();
   assert.equal(privateStarted,true);
+  page.e('viewer-close').onclick();
+  page.e('library-grid').children[0].onclick();
+  page.e('video-play').onclick();
+  for(const kind of ['hls','play','original']){
+    const candidate=page.e('viewer-content').children[0];
+    assert.ok(candidate.src.endsWith('kind='+kind));candidate.onerror();
+  }
+  const compatibility=page.e('viewer-content').children[0];
+  assert.match(compatibility.src,/kind=hls-proxy$/);
+  let compatibleStarted=false;compatibility.play=()=>{compatibleStarted=true;return Promise.resolve();};
+  compatibility.duration=120;compatibility.paused=true;compatibility.onloadedmetadata();
+  assert.equal(compatibleStarted,true);assert.equal(page.e('video-seek').disabled,false);
   page.e('viewer-close').onclick();nativeHls=false;
   // Album cards show saved albums and take the user straight to upload.
   page.e('nav-albums').onclick();
@@ -456,4 +470,43 @@ test('storage scan totals every unique readable item, includes archived items, e
  assert.ok(!JSON.stringify(result).includes('AF1Qip_storageItem'));
  const limited=createReader('unused',{readConfig:async()=>config,clock:()=>now,fetcher:async(url)=>url.includes('/auth')?new Response('Auth=mockAccessToken\nExpiry='+Math.floor(now/1000+3600)):new Response(encode({'1':{'1':'sameCursor','2':[a]}}))});
  const partial=await limited.scanStorage(()=>{});assert.equal(partial.state,'partial');assert.equal(partial.items,1);assert.equal(partial.totalBytes,3000000000);
+});
+
+test('same-origin HLS fallback proxies only registered playlists and streams byte ranges without buffering',async()=>{
+ const {createVideoProxy}=require('./video-proxy');
+ const http=require('node:http');
+ let clock=0,requests=[];
+ const upstream='https://rr1.googlevideo.com/';
+ const master='#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="'+upstream+'audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=500000\n'+upstream+'variant.m3u8';
+ const playlist='#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:4,\nsegment.mp4?sig=mock\n#EXT-X-ENDLIST';
+ const proxy=createVideoProxy({clock:()=>clock,fetcher:async(u,o)=>{
+   requests.push({u,o});
+   assert.equal(o.redirect,'manual');assert.equal(o.headers.Authorization,undefined);
+   if(u===upstream+'variant.m3u8')return new Response(playlist,{headers:{'Content-Type':'application/vnd.apple.mpegurl'}});
+   if(u===upstream+'audio.m3u8')return new Response('#EXTM3U\n#EXTINF:4,\naudio.mp4');
+   if(u===upstream+'segment.mp4?sig=mock')return new Response(Buffer.from('test'),{status:206,headers:{'Content-Type':'video/mp4','Content-Range':'bytes 0-3/100','Content-Length':'4','Accept-Ranges':'bytes'}});
+   if(u===upstream+'bad.mp4')return new Response(null,{status:302,headers:{Location:'https://evil.example/exfiltrate'}});
+   throw Error('Unexpected fetch');
+ }});
+ const server=http.createServer((req,res)=>proxy.serve(req,res,req.url.split('/').at(-1).replace(/\.m3u8$/,'')));
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+server.address().port;
+ try{
+   const rewritten=proxy.rewrite(master,upstream);
+   assert.ok(!rewritten.includes('googlevideo.com'));assert.match(rewritten,/URI="\/api\/video-stream\/[a-f0-9]{32}\.m3u8"/);
+   const variant=rewritten.split('\n').at(-1);
+   const response=await fetch(base+variant);assert.equal(response.status,200);
+   const media=await response.text();assert.ok(!media.includes('sig=mock'));assert.match(media,/URI="\/api\/video-stream\/[a-f0-9]{32}"/);
+   const segment=media.split('\n').find(l=>l.startsWith('/api/'));
+   const result=await fetch(base+segment,{headers:{Range:'bytes=0-3'}});
+   assert.equal(result.status,206);assert.equal(result.headers.get('content-range'),'bytes 0-3/100');assert.equal(await result.text(),'test');assert.equal(requests.at(-1).o.headers.Range,'bytes=0-3');
+   const malformed=await fetch(base+segment,{headers:{Range:'bytes=0-1,4-5'}});assert.equal(malformed.status,416);
+   const bad=proxy.rewrite('#EXTM3U\n#EXTINF:4,\n'+upstream+'bad.mp4',upstream).split('\n').at(-1);
+   assert.equal((await fetch(base+bad)).status,502);assert.ok(!requests.some(x=>x.u.includes('evil.example')));
+   assert.throws(()=>proxy.rewrite('#EXTM3U\nhttps://evil.example/playlist',upstream),/inválido/);
+   assert.equal((await fetch(base+'/api/video-stream/'+'f'.repeat(32))).status,404);
+   assert.match(await proxy.probe(master),/playlist HTTP 200; segmento HTTP 206; CORS restrito; mídia sim/);
+   clock=7*60*60*1000;
+   assert.equal((await fetch(base+segment)).status,404);
+ }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
 });

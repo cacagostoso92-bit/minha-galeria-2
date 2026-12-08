@@ -10,6 +10,8 @@ const { pipeline } = require('node:stream/promises');
 const albumStore=require('./album-store');
 const viewer=require('./shared-viewer');
 const {createReader,googleMediaUrl}=require('./library-reader');
+const {createVideoProxy}=require('./video-proxy');
+const videoProxy=createVideoProxy();
 
 const password=process.env.APP_PASSWORD;
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
@@ -163,10 +165,11 @@ function releaseLibraryImage(){const next=libraryImageQueue.shift();if(next)next
 
 async function libraryMedia(req,res,url){
   const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
-  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original','hls'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
+  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original','hls','hls-proxy'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
   try{
-    if(kind==='hls'){
-      const manifest=await library.manifest(id);
+    if(kind==='hls'||kind==='hls-proxy'){
+      let manifest=await library.manifest(id);
+      if(kind==='hls-proxy')manifest=videoProxy.rewrite(manifest,'https://lh3.googleusercontent.com/');
       res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl','Cache-Control':'no-store'});return res.end(manifest);
     }
     if(kind==='play'||kind==='original'){
@@ -180,12 +183,13 @@ async function libraryMedia(req,res,url){
 }
 async function albumVideo(req,res,url){
   const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
-  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original','hls'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
+  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original','hls','hls-proxy'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
   const key=viewer.getVideoKey(id);
   if(!key)return json(res,404,{error:'Atualize o álbum para recuperar o vídeo.'});
   try{
-    if(kind==='hls'){
-      const manifest=await library.manifestForKey(key);
+    if(kind==='hls'||kind==='hls-proxy'){
+      let manifest=await library.manifestForKey(key);
+      if(kind==='hls-proxy')manifest=videoProxy.rewrite(manifest,'https://lh3.googleusercontent.com/');
       res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl'});return res.end(manifest);
     }
     const target=await library.linkForKey(key,kind==='original');
@@ -324,6 +328,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&url.pathname==='/api/status')return json(res,200,readiness());
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/albums')return await catalogRequest(req,res);
     if(['GET','POST'].includes(req.method)&&url.pathname==='/api/album-view')return await albumViewRequest(req,res,url);
+    if(req.method==='GET'&&url.pathname.startsWith('/api/video-stream/'))return await videoProxy.serve(req,res,url.pathname.split('/').at(-1).replace(/\.m3u8$/,''));
     if(req.method==='GET'&&url.pathname.startsWith('/api/album-video/'))return await albumVideo(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/storage')return storageRequest(req,res,url);
     if(req.method==='GET'&&url.pathname==='/api/library')return await libraryRequest(req,res,url);
@@ -338,7 +343,7 @@ server.requestTimeout=90*60*1000;
 server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
   console.log('Minha Galeria iniciada.');
   if(fs.existsSync(config)&&process.env.LIBRARY_SKIP_WARMUP!=='1'){
-    libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');const video=data.items.find(item=>item.video);if(video)library.manifest(video.id).then(m=>console.log('Diagnóstico de streaming da biblioteca: manifesto disponível ('+(m.match(/#EXT-X-STREAM-INF:/g)||[]).length+' variantes).'),()=>console.warn('Diagnóstico de streaming da biblioteca: manifesto indisponível para a amostra.'));if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
+    libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');const video=data.items.find(item=>item.video);if(video)library.manifest(video.id).then(async m=>{console.log('Diagnóstico de streaming da biblioteca: manifesto disponível ('+(m.match(/#EXT-X-STREAM-INF:/g)||[]).length+' variantes).');console.log('Diagnóstico de segmentos: '+await videoProxy.probe(m).catch(()=> 'consulta indisponível')+'.');},()=>console.warn('Diagnóstico de streaming da biblioteca: manifesto indisponível para a amostra.'));if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
   }
   if(albumStore.available())albumStore.list().then(albums=>{console.log('Catálogo permanente de álbuns conectado.');if(process.env.LIBRARY_SKIP_WARMUP!=='1')checkLatestAlbum(albums).catch(()=>console.warn('Diagnóstico de vídeo do álbum recente indisponível.'));},()=>console.warn('Catálogo permanente de álbuns indisponível.'));
 });
