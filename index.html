@@ -300,7 +300,7 @@ function loadVideoChoice(choice,restore,autoPlay=false){
   if(autoPlay)restore.playing=true;
   const previous=p.good;let sequence,unknownDuration=null;
   if(choice==='auto')sequence=[p.sources['720'],p.sources['1080'],p.sources['360'],p.sources.hls,p.sources.authenticated,p.sources.standard,p.sources.authOriginal,p.sources.original];
-  else if(choice==='original')sequence=[p.sources.authOriginal,p.sources.original,p.sources.authenticated,p.sources.standard];
+  else if(choice==='original')sequence=[p.sources.authOriginal,p.sources.original,p.sources.authenticated,p.sources.standard,p.item.private?p.sources.hls:null];
   else sequence=[p.sources[choice]];
   sequence=sequence.filter((a,i,all)=>a&&all.findIndex(x=>x?.url===a.url)===i);
   p.choice=choice;p.restore=restore;p.loading=true;revealFullscreenControls();
@@ -417,6 +417,7 @@ function showMedia(item){
     }
     if(item.private){
       player.sources={'720':null,'1080':null,'360':null,standard:{label:'Padrão',url:item.src},original:{label:'Original',url:item.original}};
+      if(/^[a-f0-9]{32}$/.test(item.id))player.sources.hls={label:'Streaming da biblioteca',url:'/api/library/media/'+item.id+'?kind=hls',hls:true};
     }
     $('video-controls').hidden=false;
     $('video-quality').value='auto';

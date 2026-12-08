@@ -217,6 +217,10 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     }
     return original?result.original:result.edited;
   }
+  async function manifest(id){
+    const m=getItem(id);if(!m.video)throw Error('Mídia não é vídeo.');
+    return manifestForKey(m.key);
+  }
   async function manifestForKey(key){
     if(typeof key!=='string'||!keyPattern.test(key))throw Error('Mídia inválida.');
     const base='https://lh3.googleusercontent.com/p/'+key+'%3Dmm%2Chls-vm';
@@ -231,7 +235,7 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     return validateManifest(manifest,response.url||base);
   }
   const knownKey=key=>typeof key==='string'&&media.has(crypto.createHash('sha256').update(key).digest('hex').slice(0,32));
-  return {page,image,link,linkForKey,manifestForKey,knownKey,scanStorage};
+  return {page,image,link,linkForKey,manifest,manifestForKey,knownKey,scanStorage};
 }
 module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl,validateManifest};
 

@@ -163,8 +163,12 @@ function releaseLibraryImage(){const next=libraryImageQueue.shift();if(next)next
 
 async function libraryMedia(req,res,url){
   const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
-  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
+  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original','hls'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
   try{
+    if(kind==='hls'){
+      const manifest=await library.manifest(id);
+      res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl','Cache-Control':'no-store'});return res.end(manifest);
+    }
     if(kind==='play'||kind==='original'){
       const target=await library.link(id,kind==='original');
       res.writeHead(302,{Location:target});return res.end();
@@ -334,7 +338,7 @@ server.requestTimeout=90*60*1000;
 server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
   console.log('Minha Galeria iniciada.');
   if(fs.existsSync(config)&&process.env.LIBRARY_SKIP_WARMUP!=='1'){
-    libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
+    libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');const video=data.items.find(item=>item.video);if(video)library.manifest(video.id).then(m=>console.log('Diagnóstico de streaming da biblioteca: manifesto disponível ('+(m.match(/#EXT-X-STREAM-INF:/g)||[]).length+' variantes).'),()=>console.warn('Diagnóstico de streaming da biblioteca: manifesto indisponível para a amostra.'));if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
   }
   if(albumStore.available())albumStore.list().then(albums=>{console.log('Catálogo permanente de álbuns conectado.');if(process.env.LIBRARY_SKIP_WARMUP!=='1')checkLatestAlbum(albums).catch(()=>console.warn('Diagnóstico de vídeo do álbum recente indisponível.'));},()=>console.warn('Catálogo permanente de álbuns indisponível.'));
 });

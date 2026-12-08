@@ -124,7 +124,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
   const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const remote=new Map();
   const viewerLinks=new Map();
-  let blocked=false,offline=false;
+  let blocked=false,offline=false,nativeHls=false;
   class Element {
     constructor(){this.value='';this.disabled=false;this.children=[];const classes=new Set();this.classList={toggle(c,on){if(on)classes.add(c);else classes.delete(c);},add(c){classes.add(c);},remove(c){classes.delete(c);},contains(c){return classes.has(c);}};}
     append(...children){this.children.push(...children);}
@@ -132,6 +132,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
     add(child){this.children.push(child);}
     addEventListener(){}
     focus(){}
+    canPlayType(type){return nativeHls&&type==='application/vnd.apple.mpegurl'?'probably':'';}
   }
   const makePage=async(data=new Map())=>{
     const nodes=new Map([...html.matchAll(/id="([^"]+)"/g)].map(m=>[m[1],new Element()]));
@@ -204,6 +205,19 @@ test('saved albums migrate to the server, reload on a new browser and require no
   assert.match(privateVideo.src,/kind=play$/);
   assert.equal(privateVideo.controls,false);
   page.e('viewer-close').onclick();
+  // Private library prefers HLS and still falls back to direct links.
+  nativeHls=true;
+  page.e('library-grid').children[0].onclick();
+  const privateHls=page.e('viewer-content').children[0];
+  assert.equal(privateHls.src,'/api/library/media/'+'a'.repeat(32)+'?kind=hls');
+  page.e('video-play').onclick();
+  privateHls.onerror();
+  const privateFallback=page.e('viewer-content').children[0];
+  assert.match(privateFallback.src,/kind=play$/);
+  let privateStarted=false;privateFallback.play=()=>{privateStarted=true;return Promise.resolve();};
+  privateFallback.duration=120;privateFallback.paused=true;privateFallback.onloadedmetadata();
+  assert.equal(privateStarted,true);
+  page.e('viewer-close').onclick();nativeHls=false;
   // Album cards show saved albums and take the user straight to upload.
   page.e('nav-albums').onclick();
   assert.equal(page.e('albums-page').hidden,false);
@@ -406,6 +420,9 @@ test('private account library reads authorized media, pagination, thumbnails and
  assert.match(await reader.linkForKey('AF1Qip_sharedVideo111',true),/original\?signature=2$/);
  await assert.rejects(()=>reader.linkForKey('https://evil.example/',false));
  assert.match(await reader.manifestForKey('AF1Qip_sharedVideo111'),/#EXTM3U/);
+ assert.match(await reader.manifest(first.items[0].id),/#EXTM3U/);
+ await assert.rejects(()=>reader.manifest(first.items[1].id),/não é vídeo/);
+ await assert.rejects(()=>reader.manifest('f'.repeat(32)),/expirado/);
  assert.throws(()=>validateManifest('#EXTM3U\nhttps://evil.example/playlist','https://lh3.googleusercontent.com/'));
  assert.throws(()=>parseDownload(encode({'1':{'5':{'2':{'5':'https://evil.example/download'}}}})));
 });
