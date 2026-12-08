@@ -28,6 +28,8 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   assert.equal((await fetch(base+'/api/video-stream/'+'a'.repeat(32),{headers:{Authorization:auth}})).status,404);
   assert.equal((await fetch(base+'/api/library',{headers:{Authorization:auth}})).status,403);
   assert.equal((await fetch(base+'/api/library/media/invalid?kind=thumb',{headers:{Authorization:auth}})).status,400);
+  assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=qualities')).status,401);
+  assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=hls&quality=invalid',{headers:{Authorization:auth}})).status,400);
   const catalog=await fetch(base+'/api/albums',{headers:{Authorization:auth}}).then(r=>r.json());
   assert.equal(catalog.available,false);
   assert.equal((await fetch(base+'/api/albums',{method:'POST',headers:{Authorization:auth},body:'{}'})).status,403);
@@ -152,6 +154,7 @@ test('saved albums migrate to the server, reload on a new browser and require no
         if(url.startsWith('/api/storage')){
           return {ok:true,json:async()=>({state:'complete',items:4,photos:3,videos:1,totalBytes:6500000000,chargedBytes:1500000000,sizeKnown:3,chargedKnown:3,unparsed:0})};
         }
+        if(url.includes('?kind=qualities'))return {ok:true,json:async()=>({qualities:[1080,720,480,360,240]})};
         if(url.startsWith('/api/library')){
           const id='a'.repeat(32),base='/api/library/media/'+id;
           return {ok:true,json:async()=>({items:[{id,title:'Vídeo privado',private:true,video:true,thumb:base+'?kind=thumb',src:base+'?kind=play',original:base+'?kind=original'}],next:null})};
@@ -231,6 +234,23 @@ test('saved albums migrate to the server, reload on a new browser and require no
   let compatibleStarted=false;compatibility.play=()=>{compatibleStarted=true;return Promise.resolve();};
   compatibility.duration=120;compatibility.paused=true;compatibility.onloadedmetadata();
   assert.equal(compatibleStarted,true);assert.equal(page.e('video-seek').disabled,false);
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(page.e('video-quality').children.map(x=>x.value),['auto','1080','720','480','360','240','original']);
+  compatibility.currentTime=42;compatibility.volume=.4;compatibility.paused=false;
+  page.e('video-quality').value='480';page.e('video-quality').onchange();
+  const selected=page.e('viewer-content').children[0];
+  assert.match(selected.src,/kind=hls-proxy&quality=480$/);
+  let resumed=false;selected.play=()=>{resumed=true;return Promise.resolve();};
+  selected.duration=120;selected.paused=true;selected.videoWidth=854;selected.videoHeight=480;selected.onloadedmetadata();
+  assert.equal(resumed,true);assert.equal(selected.currentTime,42);assert.equal(selected.volume,.4);
+  assert.equal(page.e('video-quality').value,'480');assert.match(page.e('video-resolution').textContent,/854 × 480/);
+  page.e('video-quality').value='1080';page.e('video-quality').onchange();
+  for(const kind of ['hls-proxy','hls']){
+    const candidate=page.e('viewer-content').children[0];assert.ok(candidate.src.endsWith('kind='+kind+'&quality=1080'));candidate.onerror();
+  }
+  const recovered=page.e('viewer-content').children[0];assert.match(recovered.src,/kind=hls-proxy&quality=480$/);
+  recovered.duration=120;recovered.paused=true;recovered.onloadedmetadata();
+  assert.equal(recovered.currentTime,42);assert.equal(page.e('video-quality').value,'480');
   page.e('viewer-close').onclick();nativeHls=false;
   // Album cards show saved albums and take the user straight to upload.
   page.e('nav-albums').onclick();
@@ -509,4 +529,27 @@ test('same-origin HLS fallback proxies only registered playlists and streams byt
    clock=7*60*60*1000;
    assert.equal((await fetch(base+segment)).status,404);
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
+});
+
+test('HLS quality choices use actual variant resolutions and keep audio renditions',()=>{
+ const {manifestQualities,selectManifestQuality,validateManifest}=require('./library-reader');
+ const {createVideoProxy}=require('./video-proxy');
+ const base='https://rr1.googlevideo.com/';
+ const raw=validateManifest([
+  '#EXTM3U','#EXT-X-VERSION:6',
+  '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="audio.m3u8"',
+  '#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=640x360,AUDIO="a"','360.m3u8',
+  '#EXT-X-STREAM-INF:BANDWIDTH=1300000,RESOLUTION=1280x720,AUDIO="a"','720-landscape.m3u8',
+  '#EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=720x1280,AUDIO="a"','720-portrait.m3u8',
+  '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080,AUDIO="a"','1080.m3u8',
+  '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,RESOLUTION=1280x720,URI="iframe.m3u8"'
+ ].join('\n'),base);
+ assert.deepEqual(manifestQualities(raw),[1080,720,360]);
+ const selected=selectManifestQuality(raw,720);
+ assert.match(selected,/audio\.m3u8/);assert.match(selected,/720-landscape/);assert.match(selected,/720-portrait/);
+ assert.doesNotMatch(selected,/360\.m3u8|1080\.m3u8|iframe\.m3u8/);
+ assert.deepEqual(manifestQualities(selected),[720]);assert.equal(selectManifestQuality(raw,null),raw);
+ assert.throws(()=>selectManifestQuality(raw,480),/indisponível/);
+ const proxied=createVideoProxy().rewrite(selected,base);
+ assert.deepEqual(manifestQualities(proxied),[720]);assert.equal((proxied.match(/\/api\/video-stream\//g)||[]).length,3);
 });

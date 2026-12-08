@@ -9,7 +9,7 @@ const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const albumStore=require('./album-store');
 const viewer=require('./shared-viewer');
-const {createReader,googleMediaUrl}=require('./library-reader');
+const {createReader,googleMediaUrl,manifestQualities,selectManifestQuality}=require('./library-reader');
 const {createVideoProxy}=require('./video-proxy');
 const videoProxy=createVideoProxy();
 
@@ -163,15 +163,24 @@ async function reserveLibraryImage(req){
 }
 function releaseLibraryImage(){const next=libraryImageQueue.shift();if(next)next();else libraryImages--;}
 
+async function respondManifest(res,url,kind,getManifest){
+  const rawQuality=url.searchParams.get('quality');
+  if(rawQuality!==null&&(!/^[1-9]\d{1,4}$/.test(rawQuality)||Number(rawQuality)>16384))return json(res,400,{error:'Qualidade inválida.'});
+  let manifest=await getManifest();
+  if(kind==='qualities')return json(res,200,{qualities:manifestQualities(manifest)});
+  if(rawQuality!==null){
+    const quality=Number(rawQuality);
+    if(!manifestQualities(manifest).includes(quality))return json(res,404,{error:'Qualidade indisponível neste vídeo.'});
+    manifest=selectManifestQuality(manifest,quality);
+  }
+  if(kind==='hls-proxy')manifest=videoProxy.rewrite(manifest,'https://lh3.googleusercontent.com/');
+  res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl','Cache-Control':'no-store'});return res.end(manifest);
+}
 async function libraryMedia(req,res,url){
   const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
-  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original','hls','hls-proxy'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
+  if(!/^[a-f0-9]{32}$/.test(id)||!['thumb','photo','play','original','hls','hls-proxy','qualities'].includes(kind))return json(res,400,{error:'Mídia inválida.'});
   try{
-    if(kind==='hls'||kind==='hls-proxy'){
-      let manifest=await library.manifest(id);
-      if(kind==='hls-proxy')manifest=videoProxy.rewrite(manifest,'https://lh3.googleusercontent.com/');
-      res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl','Cache-Control':'no-store'});return res.end(manifest);
-    }
+    if(['hls','hls-proxy','qualities'].includes(kind))return await respondManifest(res,url,kind,()=>library.manifest(id));
     if(kind==='play'||kind==='original'){
       const target=await library.link(id,kind==='original');
       res.writeHead(302,{Location:target});return res.end();
@@ -183,15 +192,11 @@ async function libraryMedia(req,res,url){
 }
 async function albumVideo(req,res,url){
   const id=url.pathname.split('/').at(-1),kind=url.searchParams.get('kind');
-  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original','hls','hls-proxy'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
+  if(!/^[a-f0-9]{24}$/.test(id)||!['play','original','hls','hls-proxy','qualities'].includes(kind))return json(res,400,{error:'Vídeo inválido.'});
   const key=viewer.getVideoKey(id);
   if(!key)return json(res,404,{error:'Atualize o álbum para recuperar o vídeo.'});
   try{
-    if(kind==='hls'||kind==='hls-proxy'){
-      let manifest=await library.manifestForKey(key);
-      if(kind==='hls-proxy')manifest=videoProxy.rewrite(manifest,'https://lh3.googleusercontent.com/');
-      res.writeHead(200,{'Content-Type':'application/vnd.apple.mpegurl'});return res.end(manifest);
-    }
+    if(['hls','hls-proxy','qualities'].includes(kind))return await respondManifest(res,url,kind,()=>library.manifestForKey(key));
     const target=await library.linkForKey(key,kind==='original');
     res.writeHead(302,{Location:target});return res.end();
   }catch{return json(res,502,{error:'O Google não liberou esta versão do vídeo.'});}
@@ -343,7 +348,7 @@ server.requestTimeout=90*60*1000;
 server.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>{
   console.log('Minha Galeria iniciada.');
   if(fs.existsSync(config)&&process.env.LIBRARY_SKIP_WARMUP!=='1'){
-    libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');const video=data.items.find(item=>item.video);if(video)library.manifest(video.id).then(async m=>{console.log('Diagnóstico de streaming da biblioteca: manifesto disponível ('+(m.match(/#EXT-X-STREAM-INF:/g)||[]).length+' variantes).');console.log('Diagnóstico de segmentos: '+await videoProxy.probe(m).catch(()=> 'consulta indisponível')+'.');},()=>console.warn('Diagnóstico de streaming da biblioteca: manifesto indisponível para a amostra.'));if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
+    libraryFirst().then(data=>{console.log('Biblioteca privada consultada: '+data.items.length+' itens na primeira página.');const video=data.items.find(item=>item.video);if(video)library.manifest(video.id).then(async m=>{console.log('Diagnóstico de streaming da biblioteca: manifesto disponível ('+(m.match(/#EXT-X-STREAM-INF:/g)||[]).length+' variantes).');console.log('Qualidades da amostra da biblioteca: '+(manifestQualities(m).map(q=>q+'p').join(', ')||'não informadas')+'.');console.log('Diagnóstico de segmentos: '+await videoProxy.probe(m).catch(()=> 'consulta indisponível')+'.');},()=>console.warn('Diagnóstico de streaming da biblioteca: manifesto indisponível para a amostra.'));if(process.env.STORAGE_SKIP_WARMUP!=='1'&&storageSummary.state==='idle')startStorageScan();},e=>console.warn('Consulta inicial da biblioteca privada indisponível. '+(['O Google recusou a consulta.','O Google não retornou uma biblioteca reconhecível.','A autenticação do Google Fotos não foi aceita. Verifique a conta no GoToHP.','A conta selecionada no GoToHP não tem uma configuração compatível.','Esta configuração exige autenticação vinculada ao dispositivo; a leitura da biblioteca ainda não é compatível.'].includes(e.message)?e.message:'Falha na comunicação com o Google.')));
   }
   if(albumStore.available())albumStore.list().then(albums=>{console.log('Catálogo permanente de álbuns conectado.');if(process.env.LIBRARY_SKIP_WARMUP!=='1')checkLatestAlbum(albums).catch(()=>console.warn('Diagnóstico de vídeo do álbum recente indisponível.'));},()=>console.warn('Catálogo permanente de álbuns indisponível.'));
 });

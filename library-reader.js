@@ -98,6 +98,33 @@ function validateManifest(raw,base){
   if(!count)throw Error('O Google ainda não disponibilizou segmentos de vídeo.');
   return manifest;
 }
+// A resolution is the shorter image dimension, so portrait 1080x1920
+// and landscape 1920x1080 can both be selected as 1080p.
+function variantResolution(line){
+  if(!line.startsWith('#EXT-X-STREAM-INF:'))return null;
+  const m=line.match(/(?:^|[:,])RESOLUTION=(\d{1,5})x(\d{1,5})(?:,|$)/i);
+  const w=Number(m?.[1]),h=Number(m?.[2]);
+  return w>0&&h>0?Math.min(w,h):null;
+}
+function manifestQualities(raw){
+  return [...new Set(raw.split(/\r?\n/).map(variantResolution).filter(Boolean))].sort((a,b)=>b-a);
+}
+function selectManifestQuality(raw,quality){
+  if(!quality)return raw;
+  const lines=raw.split(/\r?\n/),result=[];let matched=0;
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];
+    if(line.startsWith('#EXT-X-STREAM-INF:')){
+      let j=i+1;
+      while(j<lines.length&&!lines[j].trim())j++;
+      if(j>=lines.length||lines[j].startsWith('#'))throw Error('Manifesto inválido.');
+      if(variantResolution(line)===quality){result.push(...lines.slice(i,j+1));matched++;}
+      i=j;
+    }else if(!line.startsWith('#EXT-X-I-FRAME-STREAM-INF:')&&!line.startsWith('#EXT-X-IMAGE-STREAM-INF:'))result.push(line);
+  }
+  if(!matched)throw Error('Qualidade indisponível.');
+  return result.join('\n');
+}
 function parseDownload(bytes){
   const m=child(child(child(wire(bytes),1),5),2);
   const edited=googleMediaUrl(str(field(m,5))),original=googleMediaUrl(str(field(m,6)));
@@ -111,7 +138,7 @@ async function bounded(r,max){
 }
 function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFile}={}){
   let token='',expiry=0,tokenPromise=null;
-  const cursors=new Map(),media=new Map(),links=new Map();
+  const cursors=new Map(),media=new Map(),links=new Map(),manifests=new Map(),manifestRequests=new Map();
   async function authenticate(){
     if(token&&expiry>clock()+30000)return token;
     if(tokenPromise)return tokenPromise;
@@ -223,6 +250,10 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
   }
   async function manifestForKey(key){
     if(typeof key!=='string'||!keyPattern.test(key))throw Error('Mídia inválida.');
+    const id=crypto.createHash('sha256').update(key).digest('hex'),cached=manifests.get(id);
+    if(cached&&cached.expiry>clock())return cached.value;
+    if(manifestRequests.has(id))return manifestRequests.get(id);
+    const pending=(async()=>{
     const base='https://lh3.googleusercontent.com/p/'+key+'%3Dmm%2Chls-vm';
     let response=await request(base,{method:'POST'});
     for(let i=0;i<3&&[301,302,303,307,308].includes(response.status);i++){
@@ -232,10 +263,19 @@ function createReader(config,{fetcher=fetch,clock=Date.now,readConfig=fs.readFil
     }
     if(!response.ok){await response.body?.cancel();throw Error('Manifesto HTTP '+response.status);}
     const manifest=(await bounded(response,2*1024*1024)).toString('utf8');
-    return validateManifest(manifest,response.url||base);
+    const value=validateManifest(manifest,response.url||base);
+    // Masters are usually only a few KB. Limit both size and cache count.
+    if(value.length<=128*1024){
+      while(manifests.size>=24)manifests.delete(manifests.keys().next().value);
+      manifests.set(id,{value,expiry:clock()+45*1000});
+    }
+    return value;
+    })().finally(()=>manifestRequests.delete(id));
+    manifestRequests.set(id,pending);
+    return pending;
   }
   const knownKey=key=>typeof key==='string'&&media.has(crypto.createHash('sha256').update(key).digest('hex').slice(0,32));
   return {page,image,link,linkForKey,manifest,manifestForKey,knownKey,scanStorage};
 }
-module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl,validateManifest};
+module.exports={createReader,selectedCredential,parsePage,parseDownload,encode,wire,googleMediaUrl,validateManifest,manifestQualities,selectManifestQuality};
 
