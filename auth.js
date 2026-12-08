@@ -45,8 +45,13 @@ function createAuth({password,sessionSecret,externalUrl='',clock=Date.now}={}){
     res.writeHead(status,{'Content-Type':'text/html; charset=utf-8'});res.end(html);
   }
   function sameOrigin(req){
-    if(req.headers['sec-fetch-site']==='cross-site')return false;
-    const o=req.headers.origin;if(!o)return true;
+    const site=req.headers['sec-fetch-site'],o=req.headers.origin;
+    // A previously loaded page may still have Referrer-Policy: no-referrer,
+    // which causes real browser form posts to have Origin: null.
+    // Only the browser-controlled same-origin metadata can authorize those.
+    if(site&&site!=='same-origin')return false;
+    if(o==='null')return site==='same-origin';
+    if(!o)return !site||site==='same-origin';
     return externalUrl?o===externalUrl:['http://'+req.headers.host,'https://'+req.headers.host].includes(o);
   }
   function client(req){
@@ -81,7 +86,7 @@ function createAuth({password,sessionSecret,externalUrl='',clock=Date.now}={}){
       return true;
     }
     if(req.method!=='POST'){res.writeHead(405,{Allow:url.pathname==='/login'?'GET, POST':'POST'});res.end();return true;}
-    if(!sameOrigin(req)){loginPage(res,'request',403);return true;}
+    if(!sameOrigin(req)){console.warn('Login: origem da solicitação rejeitada.');loginPage(res,'request',403);return true;}
     if(url.pathname==='/logout'){
       const old=session(req);
       if(old){
@@ -103,7 +108,7 @@ function createAuth({password,sessionSecret,externalUrl='',clock=Date.now}={}){
       const remember=form.get('remember')==='yes';
       res.setHeader('Set-Cookie',cookie(req,issue(remember),remember?Math.floor(rememberTtl/1000):undefined));
       redirect(res,'/');
-    }catch{if(!res.destroyed)loginPage(res,'request',400);}
+    }catch{console.warn('Login: formulário inválido.');if(!res.destroyed)loginPage(res,'request',400);}
     return true;
   }
   function authorize(req,res,url){

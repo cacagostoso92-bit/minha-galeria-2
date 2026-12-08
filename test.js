@@ -21,12 +21,17 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   const redirect=await fetch(base+'/',{redirect:'manual'});
   assert.equal(redirect.status,303);assert.equal(redirect.headers.get('location'),'/login');assert.equal(redirect.headers.get('www-authenticate'),null);
   const loginPage=await fetch(base+'/login');
-  assert.equal(loginPage.status,200);assert.match(await loginPage.text(),/Bem-vindo de volta/);
+  assert.equal(loginPage.status,200);assert.equal(loginPage.headers.get('referrer-policy'),'same-origin');assert.match(await loginPage.text(),/Bem-vindo de volta/);
   const login=async(pass,options={})=>fetch(base+'/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',...options.headers},body:new URLSearchParams({username:'owner',password:pass,remember:'yes'})});
   const invalid=await login('wrong');assert.equal(invalid.status,303);assert.equal(invalid.headers.get('location'),'/login?error=invalid');assert.equal(invalid.headers.get('set-cookie'),null);
   const errorPage=await fetch(base+'/login?error=invalid');assert.match(await errorPage.text(),/Usuário ou senha incorretos/);
   const cross=await login('test-password',{headers:{Origin:'https://foreign.example'}});assert.equal(cross.status,403);assert.equal(cross.headers.get('set-cookie'),null);
-  const logged=await login('test-password');assert.equal(logged.status,303);assert.equal(logged.headers.get('location'),'/');
+  for(const fetchSite of ['cross-site','same-site','none']){
+    const rejected=await login('test-password',{headers:{Origin:'null','Sec-Fetch-Site':fetchSite}});
+    assert.equal(rejected.status,403);assert.equal(rejected.headers.get('set-cookie'),null);
+  }
+  assert.equal((await login('test-password',{headers:{Origin:'null'}})).status,403);
+  const logged=await login('test-password',{headers:{Origin:'null','Sec-Fetch-Site':'same-origin'}});assert.equal(logged.status,303);assert.equal(logged.headers.get('location'),'/');
   const setCookie=logged.headers.get('set-cookie');assert.match(setCookie,/HttpOnly/);assert.match(setCookie,/SameSite=Lax/);assert.match(setCookie,/Max-Age=604800/);
   auth=setCookie.split(';')[0];
   const home=await fetch(base+'/',{headers:{Cookie:auth}});assert.equal(home.status,200);assert.match(await home.text(),/action="\/logout"/);
@@ -76,7 +81,7 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   await upload('album-error.jpg','partial',destination('new','Férias'));
   await upload('duplicate.jpg','skipped',destination('existing',existingKey));
   const hist=await fetch(base+'/api/jobs',{headers:{Cookie:auth}}).then(r=>r.json());assert.equal(hist.length,8);
-  const logout=await fetch(base+'/logout',{method:'POST',headers:{Cookie:auth},redirect:'manual'});assert.equal(logout.status,303);assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
+  const logout=await fetch(base+'/logout',{method:'POST',headers:{Cookie:auth,Origin:'null','Sec-Fetch-Site':'same-origin'},redirect:'manual'});assert.equal(logout.status,303);assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
   assert.equal((await fetch(base+'/api/status',{headers:{Cookie:auth}})).status,401);
  }finally{child.kill();await fs.rm(dir,{recursive:true,force:true});}
 });
