@@ -12,34 +12,49 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
  await fs.writeFile(cfg,'test-only');
  await fs.writeFile(exe, '#!/usr/bin/env node\nconst fs=require("node:fs");const a=process.argv.slice(2);if(a[0]!=="--config"||!fs.existsSync(a[1])||a[2]!=="upload"||!fs.existsSync(a[3]))process.exit(2);const name=a[3];const fail=name.includes("fail"),skip=name.includes("duplicate");const target=a.find(x=>x.startsWith("--album="))?.slice(8);const partial=name.includes("album-error");const result={total:1,succeeded:fail||skip?0:1,failed:fail?1:0,skipped:skip?1:0};if(target&&!skip&&!fail){result.album=partial?{name:target,itemsAdded:0,error:"mock error"}:{name:target,itemsAdded:1,albumKeys:[target.startsWith("AF1Qip")?target:"AF1Qip_newAlbumKey123"]};}console.log(JSON.stringify(result));process.exit(fail||partial?1:0);\n',{mode:0o700});
  const p=await new Promise(r=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const port=s.address().port;s.close(()=>r(port));});});
- const child=spawn(process.execPath,[path.join(__dirname,'server.js')],{env:{...process.env,PORT:String(p),APP_PASSWORD:'test-password',GOTOHP_BIN:exe,GOTOHP_CONFIG_PATH:cfg},stdio:'ignore'});
- const base='http://127.0.0.1:'+p,auth='Basic '+Buffer.from('owner:test-password').toString('base64');
+ const child=spawn(process.execPath,[path.join(__dirname,'server.js')],{env:{...process.env,PORT:String(p),APP_PASSWORD:'test-password',SESSION_SECRET:'test-session-key',RENDER_EXTERNAL_URL:'',GOTOHP_BIN:exe,GOTOHP_CONFIG_PATH:cfg},stdio:'ignore'});
+ const base='http://127.0.0.1:'+p;let auth;
  const pause=ms=>new Promise(r=>setTimeout(r,ms));
  try{
   let health;for(let i=0;i<40;i++){try{health=await fetch(base+'/healthz');break;}catch{await pause(100);}}
   assert.equal(health.status,200);
-  assert.equal((await fetch(base+'/')).status,401);
+  const redirect=await fetch(base+'/',{redirect:'manual'});
+  assert.equal(redirect.status,303);assert.equal(redirect.headers.get('location'),'/login');assert.equal(redirect.headers.get('www-authenticate'),null);
+  const loginPage=await fetch(base+'/login');
+  assert.equal(loginPage.status,200);assert.match(await loginPage.text(),/Bem-vindo de volta/);
+  const login=async(pass,options={})=>fetch(base+'/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',...options.headers},body:new URLSearchParams({username:'owner',password:pass,remember:'yes'})});
+  const invalid=await login('wrong');assert.equal(invalid.status,303);assert.equal(invalid.headers.get('location'),'/login?error=invalid');assert.equal(invalid.headers.get('set-cookie'),null);
+  const errorPage=await fetch(base+'/login?error=invalid');assert.match(await errorPage.text(),/Usuário ou senha incorretos/);
+  const cross=await login('test-password',{headers:{Origin:'https://foreign.example'}});assert.equal(cross.status,403);assert.equal(cross.headers.get('set-cookie'),null);
+  const logged=await login('test-password');assert.equal(logged.status,303);assert.equal(logged.headers.get('location'),'/');
+  const setCookie=logged.headers.get('set-cookie');assert.match(setCookie,/HttpOnly/);assert.match(setCookie,/SameSite=Lax/);assert.match(setCookie,/Max-Age=604800/);
+  auth=setCookie.split(';')[0];
+  const home=await fetch(base+'/',{headers:{Cookie:auth}});assert.equal(home.status,200);assert.match(await home.text(),/action="\/logout"/);
+  const tampered=auth.slice(0,-10)+'AAAAAAAAAA';assert.equal((await fetch(base+'/api/status',{headers:{Cookie:tampered}})).status,401);
+  const oldBasic='Basic '+Buffer.from('owner:test-password').toString('base64');const old=await fetch(base+'/api/status',{headers:{Authorization:oldBasic}});assert.equal(old.status,401);assert.equal(old.headers.get('www-authenticate'),null);
+
   assert.equal((await fetch(base+'/api/albums')).status,401);
   assert.equal((await fetch(base+'/api/library')).status,401);
   assert.equal((await fetch(base+'/api/storage')).status,401);
-  assert.equal((await fetch(base+'/api/storage',{headers:{Authorization:auth}})).status,403);
+  assert.equal((await fetch(base+'/api/storage',{headers:{Cookie:auth}})).status,403);
   assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=thumb')).status,401);
   assert.equal((await fetch(base+'/api/video-stream/'+'a'.repeat(32))).status,401);
-  assert.equal((await fetch(base+'/api/video-stream/'+'a'.repeat(32),{headers:{Authorization:auth}})).status,404);
-  assert.equal((await fetch(base+'/api/library',{headers:{Authorization:auth}})).status,403);
-  assert.equal((await fetch(base+'/api/library/media/invalid?kind=thumb',{headers:{Authorization:auth}})).status,400);
+  assert.equal((await fetch(base+'/api/video-stream/'+'a'.repeat(32),{headers:{Cookie:auth}})).status,404);
+  assert.equal((await fetch(base+'/api/library',{headers:{Cookie:auth}})).status,403);
+  assert.equal((await fetch(base+'/api/library/media/invalid?kind=thumb',{headers:{Cookie:auth}})).status,400);
   assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=qualities')).status,401);
-  assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=hls&quality=invalid',{headers:{Authorization:auth}})).status,400);
-  const catalog=await fetch(base+'/api/albums',{headers:{Authorization:auth}}).then(r=>r.json());
+  assert.equal((await fetch(base+'/api/library/media/'+'a'.repeat(32)+'?kind=hls&quality=invalid',{headers:{Cookie:auth}})).status,400);
+  const catalog=await fetch(base+'/api/albums',{headers:{Cookie:auth}}).then(r=>r.json());
   assert.equal(catalog.available,false);
-  assert.equal((await fetch(base+'/api/albums',{method:'POST',headers:{Authorization:auth},body:'{}'})).status,403);
-  const status=await fetch(base+'/api/status',{headers:{Authorization:auth}}).then(r=>r.json());assert.equal(status.engine,true);assert.equal(status.account,true);assert.equal(status.maxBytes,4*1024*1024*1024);
+  assert.equal((await fetch(base+'/api/albums',{method:'POST',headers:{Cookie:auth},body:'{}'})).status,403);
+  const logoutRejected=await fetch(base+'/logout',{method:'POST',headers:{Cookie:auth,Origin:'https://foreign.example'},redirect:'manual'});assert.equal(logoutRejected.status,403);
+  const status=await fetch(base+'/api/status',{headers:{Cookie:auth}}).then(r=>r.json());assert.equal(status.engine,true);assert.equal(status.account,true);assert.equal(status.maxBytes,4*1024*1024*1024);
   const hugeStatus=await new Promise((resolve,reject)=>{
-    const request=require('node:http').request(base+'/api/upload',{method:'POST',headers:{Authorization:auth,'X-Upload-Request':'1','X-File-Name':'video.mp4','Content-Length':String(4*1024*1024*1024+1)}},response=>{response.resume();response.on('end',()=>{resolve(response.statusCode);request.destroy();});});
+    const request=require('node:http').request(base+'/api/upload',{method:'POST',headers:{Cookie:auth,'X-Upload-Request':'1','X-File-Name':'video.mp4','Content-Length':String(4*1024*1024*1024+1)}},response=>{response.resume();response.on('end',()=>{resolve(response.statusCode);request.destroy();});});
     request.on('error',reject);request.flushHeaders();
   });
   assert.equal(hugeStatus,413);
-  const call=(name,extra={})=>fetch(base+'/api/upload',{method:'POST',headers:{Authorization:auth,'X-Upload-Request':'1','X-File-Name':encodeURIComponent(name),...extra},body:Buffer.from('fake media')});
+  const call=(name,extra={})=>fetch(base+'/api/upload',{method:'POST',headers:{Cookie:auth,'X-Upload-Request':'1','X-File-Name':encodeURIComponent(name),...extra},body:Buffer.from('fake media')});
   assert.equal((await call('wrong.txt')).status,400);assert.equal((await call('file.jpg',{Origin:'https://wrong.example'})).status,403);
   const destination=(mode,target,label='')=>({'X-Album-Mode':mode,'X-Album-Target':encodeURIComponent(target),'X-Album-Label':encodeURIComponent(label)});
   const existingKey='AF1Qip_existingAlbum123',newKey='AF1Qip_newAlbumKey123';
@@ -47,7 +62,7 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   assert.equal((await call('file.jpg',{'X-Album-Mode':'existing','X-Album-Target':'%XX'})).status,400);
   const upload=async(name,expected,opts={},key=null,label)=>{
     const resp=await call(name,opts);assert.equal(resp.status,202);const start=await resp.json();let result;
-    for(let j=0;j<30;j++){await pause(100);result=await fetch(base+'/api/jobs/'+start.id,{headers:{Authorization:auth}}).then(r=>r.json());if(result.state!=='sending')break;}
+    for(let j=0;j<30;j++){await pause(100);result=await fetch(base+'/api/jobs/'+start.id,{headers:{Cookie:auth}}).then(r=>r.json());if(result.state!=='sending')break;}
     assert.equal(result.state,expected);assert.equal(result.albumKey,key);
     if(label)assert.equal(result.albumLabel,label);
     return result;
@@ -60,7 +75,9 @@ test('auth, upload, duplicate, failure, validation and status',async()=>{
   await upload('segunda.mp4','done',destination('existing',created.albumKey,'Férias 2026'),newKey,'Férias 2026');
   await upload('album-error.jpg','partial',destination('new','Férias'));
   await upload('duplicate.jpg','skipped',destination('existing',existingKey));
-  const hist=await fetch(base+'/api/jobs',{headers:{Authorization:auth}}).then(r=>r.json());assert.equal(hist.length,8);
+  const hist=await fetch(base+'/api/jobs',{headers:{Cookie:auth}}).then(r=>r.json());assert.equal(hist.length,8);
+  const logout=await fetch(base+'/logout',{method:'POST',headers:{Cookie:auth},redirect:'manual'});assert.equal(logout.status,303);assert.match(logout.headers.get('set-cookie'),/Max-Age=0/);
+  assert.equal((await fetch(base+'/api/status',{headers:{Cookie:auth}})).status,401);
  }finally{child.kill();await fs.rm(dir,{recursive:true,force:true});}
 });
 
@@ -552,4 +569,38 @@ test('HLS quality choices use actual variant resolutions and keep audio renditio
  assert.throws(()=>selectManifestQuality(raw,480),/indisponível/);
  const proxied=createVideoProxy().rewrite(selected,base);
  assert.deepEqual(manifestQualities(proxied),[720]);assert.equal((proxied.match(/\/api\/video-stream\//g)||[]).length,3);
+});
+
+test('login cookie survives restart with the configured secret, expires, and limits password guesses',async()=>{
+ const {createAuth}=require('./auth');
+ const http=require('node:http');
+ let now=Date.now();
+ const opts={password:'test-pass',sessionSecret:'fixed-test-secret',externalUrl:'https://gallery.example',clock:()=>now};
+ async function start(){
+  const auth=createAuth(opts);
+  const server=http.createServer(async(req,res)=>{
+   const url=new URL(req.url,'http://localhost');
+   if(await auth.handle(req,res,url))return;
+   if(auth.authorize(req,res,url)){res.writeHead(200);res.end('private');}
+  });
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  return {base:'http://127.0.0.1:'+server.address().port,close:()=>{server.closeAllConnections();return new Promise(r=>server.close(r));}};
+ }
+ let a=await start(),b;
+ const login=(service,pass,remember=true)=>fetch(service.base+'/login',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded',Origin:'https://gallery.example'},body:new URLSearchParams({username:'owner',password:pass,...(remember?{remember:'yes'}:{})})});
+ try{
+  const r=await login(a,'test-pass');const set=r.headers.get('set-cookie');assert.match(set,/; Secure(?:;|$)/);assert.match(set,/HttpOnly/);
+  const cookie=set.split(';')[0];b=await start();
+  assert.equal((await fetch(b.base+'/private',{headers:{Cookie:cookie}})).status,200);
+  const normal=await login(b,'test-pass',false);assert.doesNotMatch(normal.headers.get('set-cookie'),/Max-Age/);
+  now+=13*60*60*1000;
+  assert.equal((await fetch(b.base+'/private',{headers:{Cookie:normal.headers.get('set-cookie').split(';')[0]}})).status,401);
+  assert.equal((await fetch(b.base+'/private',{headers:{Cookie:cookie}})).status,200);
+  now+=7*24*60*60*1000;
+  assert.equal((await fetch(b.base+'/private',{headers:{Cookie:cookie}})).status,401);
+  for(let i=0;i<8;i++)assert.equal((await login(b,'bad')).status,303);
+  assert.equal((await login(b,'test-pass')).status,429);
+  now+=11*60*1000;
+  assert.equal((await login(b,'test-pass')).status,303);
+ }finally{await a.close();if(b)await b.close();}
 });

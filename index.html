@@ -40,6 +40,8 @@
 
 .storage-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:24px 0}.storage-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;min-width:0}.storage-card h2{font-size:14px;color:var(--muted);margin:0 0 12px;font-weight:650}.storage-card strong{font-size:clamp(24px,3vw,34px);line-height:1.2;display:block;overflow-wrap:anywhere;letter-spacing:-.04em}.storage-card p{color:var(--muted);font-size:12px;line-height:1.5;margin:12px 0 0}.storage-info{background:#f0edf8;border:1px solid #dfd8f2;border-radius:13px;padding:16px;margin:16px 0;line-height:1.6;color:#494363;font-size:14px}.storage-state{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.storage-state p{margin:0}
 @media(max-width:780px){.storage-cards{grid-template-columns:1fr;gap:10px;margin:16px 0}.storage-card{padding:16px}}
+/* Private account sign-out is visible on desktop and mobile. */
+.logout-form{margin:0;flex:none}.logout-form button{display:inline-flex;align-items:center;gap:7px;background:#f0edf8;color:#4d3d89;padding:10px 13px;font-size:13px;white-space:nowrap}.logout-form svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}@media(max-width:660px){.logout-form button{font-size:12px;padding:9px 10px;gap:4px}.top-actions{gap:8px}}
 </style></head>
 <body><div class="shell">
 <aside class="sidebar">
@@ -54,7 +56,7 @@
   <div class="sidebar-footer"><a href="https://photos.google.com/" target="_blank" rel="noopener noreferrer">Abrir Google Fotos ↗</a><small>Seu uploader privado<br>Integrado ao GoToHP</small></div>
 </aside>
 <div class="workspace">
-<header class="topbar"><div class="crumb">Minha Galeria / <strong id="crumb">Álbuns</strong></div><div class="top-actions"><div id="status" class="status" role="status">Verificando servidor...</div><button type="button" id="header-upload">↑ Enviar arquivos</button></div></header>
+<header class="topbar"><div class="crumb">Minha Galeria / <strong id="crumb">Álbuns</strong></div><div class="top-actions"><div id="status" class="status" role="status">Verificando servidor...</div><button type="button" id="header-upload">↑ Enviar arquivos</button><form action="/logout" method="post" class="logout-form"><button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5m5-4 4-4-4-4m-5 4h9"/></svg>Sair</button></form></div></header>
 <main class="main">
 <section id="storage-page" hidden>
   <div class="page-head"><div><div class="eyebrow">Minha conta</div><h1>Armazenamento</h1><p>Veja quanto suas fotos e vídeos ocupam, inclusive os arquivos que não descontam da cota.</p></div><div class="head-actions"><button id="storage-refresh" type="button" class="secondary">↻ Atualizar cálculo</button><a href="https://one.google.com/storage" target="_blank" rel="noopener noreferrer">Consultar cota oficial ↗</a></div></div>
@@ -128,7 +130,7 @@ function mergeCatalog(rows){
   persistLocal();
 }
 async function writeCatalog(albums,overwrite){
-  const response=await fetch('/api/albums',{method:'POST',headers:{'Content-Type':'application/json','X-Album-Request':'1'},body:JSON.stringify({albums,overwrite})});
+  const response=await galleryFetch('/api/albums',{method:'POST',headers:{'Content-Type':'application/json','X-Album-Request':'1'},body:JSON.stringify({albums,overwrite})});
   const data=await response.json();
   if(!response.ok||!data.available)throw Error('Catálogo permanente indisponível.');
   mergeCatalog(data.albums);
@@ -304,7 +306,7 @@ function renderQualityOptions(p,qualities){
 async function readVideoQualities(p){
   if(!p.qualityPath)return;
   try{
-    const response=await fetch(p.qualityPath+'?kind=qualities',{cache:'no-store'});
+    const response=await galleryFetch(p.qualityPath+'?kind=qualities',{cache:'no-store'});
     if(!response.ok)return;
     const data=await response.json();
     if(!Array.isArray(data.qualities))return;
@@ -526,7 +528,7 @@ async function getViewer({more=false,save=false}={}){
   $('viewer-message').textContent=save?'Verificando e salvando o link…':'Carregando fotos e vídeos…';
   try{
     const url='/api/album-view?album='+encodeURIComponent(key)+(more&&viewerNext?'&page='+encodeURIComponent(viewerNext):'');
-    const response=await fetch(url,{cache:'no-store',method:save?'POST':'GET',headers:{'X-Album-Request':'1',...(save?{'Content-Type':'application/json'}:{})},...(save?{body:JSON.stringify({link:$('viewer-link').value.trim()})}:{})});
+    const response=await galleryFetch(url,{cache:'no-store',method:save?'POST':'GET',headers:{'X-Album-Request':'1',...(save?{'Content-Type':'application/json'}:{})},...(save?{body:JSON.stringify({link:$('viewer-link').value.trim()})}:{})});
     const data=await response.json();
     if(version!==viewerVersion||currentPage!=='viewer')return;
     if(!response.ok)throw Error(data.error||'Não foi possível carregar.');
@@ -594,7 +596,7 @@ async function loadStorage(refresh=false){
   if(storageBusy)return;
   storageBusy=true;clearTimeout(storagePoll);
   try{
-    const r=await fetch('/api/storage'+(refresh?'?refresh=1':''),{headers:{'X-Album-Request':'1'},cache:'no-store'});
+    const r=await galleryFetch('/api/storage'+(refresh?'?refresh=1':''),{headers:{'X-Album-Request':'1'},cache:'no-store'});
     const data=await r.json();
     if(currentPage!=='storage')return;
     if(!r.ok)throw Error(data.error||'Falha ao calcular armazenamento.');
@@ -627,7 +629,7 @@ async function loadLibrary({more=false,refresh=false}={}){
   $('library-message').textContent='Consultando sua biblioteca do Google Fotos…';
   try{
     const query=more&&libraryNext?'?page='+encodeURIComponent(libraryNext):refresh?'?refresh=1':'';
-    const r=await fetch('/api/library'+query,{cache:'no-store',headers:{'X-Album-Request':'1'}});
+    const r=await galleryFetch('/api/library'+query,{cache:'no-store',headers:{'X-Album-Request':'1'}});
     const data=await r.json();if(version!==libraryVersion||currentPage!=='photos')return;
     if(!r.ok)throw Error(data.error||'Não foi possível acessar a biblioteca.');
     renderLibrary(data.items,more);libraryNext=data.next||null;libraryLoaded=true;
@@ -729,13 +731,14 @@ $('save-album').onclick=async()=>{const a=destination();if(a?.mode==='existing'&
   notice(saved==='server'?'Álbum salvo permanentemente. Agora basta pesquisar pelo nome, inclusive em outro dispositivo.':saved==='local'?'Álbum salvo neste navegador. A sincronização permanente falhou; tente salvar novamente mais tarde.':'Álbum disponível nesta página, mas não foi possível guardar o cadastro.');draw();
 }};
 function size(n){return n>=1073741824?(n/1073741824).toFixed(2)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB';}
-async function api(url){const r=await fetch(url,{cache:'no-store'});const a=await r.json();if(!r.ok)throw Error(a.error||'Erro do servidor');return a;}
+function galleryFetch(...args){return fetch(...args).then(r=>{if(r.status===401&&typeof location!=='undefined')location.assign('/login');return r;});}
+async function api(url){const r=await galleryFetch(url,{cache:'no-store'});const a=await r.json();if(!r.ok)throw Error(a.error||'Erro do servidor');return a;}
 function row(item){const e=document.createElement('div');e.className='row';const title=document.createElement('div');const n=document.createElement('div');n.className='name';n.textContent=item.name;const s=document.createElement('div');s.className='sub';s.textContent=size(item.size)+(item.message?' · '+item.message:'');title.append(n,s);if(item.albumLabel){const d=document.createElement('div');d.className='sub';d.textContent='Destino: '+item.albumLabel;title.append(d);}if(typeof item.albumKey==='string'&&keyPattern.test(item.albumKey)){const a=document.createElement('a');a.className='album-link';a.href='https://photos.google.com/album/'+item.albumKey;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Abrir álbum ↗';title.append(a);}const badge=document.createElement('span');badge.className='badge '+item.state;badge.textContent=labels[item.state]||item.state;e.append(title,badge);if(item.state==='uploading'||item.state==='sending'){const p=document.createElement('progress');p.max=100;if(item.state==='uploading')p.value=item.progress||0;e.append(p);}return e;}
 function draw(){const box=$('queue');box.replaceChildren();if(!queue.length){const p=document.createElement('p');p.textContent='Nenhum arquivo selecionado.';box.append(p);}else queue.forEach(x=>box.append(row(x)));$('count').textContent=queue.length+' arquivo(s)';const dest=updateDestination();const waiting=queue.some(x=>x.state==='waiting');$('send').disabled=running||catalogBusy||!waiting;$('send').textContent=running?'Enviando…':'Iniciar envio';$('send-hint').textContent=running?'Aguarde a confirmação do envio.':!waiting?'Selecione pelo menos um arquivo válido para enviar.':!dest?'Escolha um destino válido antes de enviar.':!ready?'Você pode tentar enviar. Se houver algum problema, a mensagem de erro aparecerá na fila.':'Tudo pronto. Clique em Iniciar envio.';$('clear').disabled=running;$('pick').disabled=running;}
 function add(files){if(running)return;for(const file of files){if(queue.some(x=>x.file.name===file.name&&x.file.size===file.size&&x.file.lastModified===file.lastModified))continue;queue.push({file,name:file.name,size:file.size,state:file.size>limit||!file.size?'error':'waiting',message:file.size>limit?'Arquivo acima do limite.':!file.size?'Arquivo vazio.':''});}draw();}
 async function refreshStatus(){try{const s=await api('/api/status');ready=!!(s.engine&&s.account&&!s.busy);if(Number.isFinite(s.maxBytes)&&s.maxBytes>0)limit=s.maxBytes;const el=$('status');el.classList.toggle('warn',!ready);el.textContent=!s.engine?'GoToHP não instalado no servidor.':!s.account?'GoToHP instalado. Falta configurar a conta no Render.':s.busy?(running?'Um arquivo está sendo processado.':'Outro envio em andamento.'): 'GoToHP e configuração disponíveis. Pronto para enviar.';}catch{$('status').textContent='Não foi possível verificar o servidor. Você ainda pode tentar iniciar o envio.';$('status').classList.add('warn');ready=false;}draw();}
 async function history(){try{const list=await api('/api/jobs');$('history').replaceChildren();if(list.length)list.forEach(item=>$('history').append(row(item)));else $('history').textContent='Nenhum envio nesta sessão.';}catch{$('history').textContent='Histórico indisponível.';}}
-function sendFile(item,dest){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST','/api/upload');x.setRequestHeader('X-Upload-Request','1');x.setRequestHeader('X-File-Name',encodeURIComponent(item.name));x.setRequestHeader('Content-Type','application/octet-stream');x.setRequestHeader('X-Album-Mode',dest.mode);if(dest.target)x.setRequestHeader('X-Album-Target',encodeURIComponent(dest.target));if(dest.label)x.setRequestHeader('X-Album-Label',encodeURIComponent(dest.label));x.upload.onprogress=e=>{if(e.lengthComputable){item.progress=100*e.loaded/e.total;draw();}};x.onload=()=>{let j;try{j=JSON.parse(x.responseText);}catch{reject(Error('O servidor respondeu com HTTP '+x.status+'. Tente novamente quando estiver disponível.'));return;}if(x.status!==202){const error=Error(j.error||'Falha ao enviar (HTTP '+x.status+').');error.status=x.status;reject(error);return;}resolve(j);};x.onerror=()=>reject(Error('Conexão interrompida.'));x.ontimeout=()=>reject(Error('Tempo de conexão excedido.'));x.timeout=5400000;x.send(item.file);});}
+function sendFile(item,dest){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST','/api/upload');x.setRequestHeader('X-Upload-Request','1');x.setRequestHeader('X-File-Name',encodeURIComponent(item.name));x.setRequestHeader('Content-Type','application/octet-stream');x.setRequestHeader('X-Album-Mode',dest.mode);if(dest.target)x.setRequestHeader('X-Album-Target',encodeURIComponent(dest.target));if(dest.label)x.setRequestHeader('X-Album-Label',encodeURIComponent(dest.label));x.upload.onprogress=e=>{if(e.lengthComputable){item.progress=100*e.loaded/e.total;draw();}};x.onload=()=>{if(x.status===401&&typeof location!=='undefined')location.assign('/login');let j;try{j=JSON.parse(x.responseText);}catch{reject(Error('O servidor respondeu com HTTP '+x.status+'. Tente novamente quando estiver disponível.'));return;}if(x.status!==202){const error=Error(j.error||'Falha ao enviar (HTTP '+x.status+').');error.status=x.status;reject(error);return;}resolve(j);};x.onerror=()=>reject(Error('Conexão interrompida.'));x.ontimeout=()=>reject(Error('Tempo de conexão excedido.'));x.timeout=5400000;x.send(item.file);});}
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function poll(id){for(let i=0;i<2500;i++){await delay(2200);const j=await api('/api/jobs/'+id);if(j.state!=='sending')return j;}throw Error('O servidor ainda não confirmou o envio. Confira o histórico.');}
 $('pick').onclick=e=>{e.stopPropagation();$('files').click();};$('drop').onclick=e=>{if(e.target!==$('files')&&!running)$('files').click();};$('drop').onkeydown=e=>{if(e.target===$('drop')&&['Enter',' '].includes(e.key)){e.preventDefault();$('files').click();}};$('files').onchange=e=>{add(e.target.files);e.target.value='';};

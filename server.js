@@ -14,6 +14,7 @@ const {createVideoProxy}=require('./video-proxy');
 const videoProxy=createVideoProxy();
 
 const password=process.env.APP_PASSWORD;
+const auth=require('./auth').createAuth({password,sessionSecret:process.env.SESSION_SECRET,externalUrl:process.env.RENDER_EXTERNAL_URL||''});
 const bin=process.env.GOTOHP_BIN || path.join(__dirname,'.bin','gotohp-cli');
 const config=process.env.GOTOHP_CONFIG_PATH || '/etc/secrets/gotohp.config';
 const library=createReader(config);
@@ -32,14 +33,6 @@ const mediaExt=new Set(['.jpg','.jpeg','.png','.gif','.webp','.heic','.heif','.a
 const originHeader=req=>!req.headers.origin || (process.env.RENDER_EXTERNAL_URL ? req.headers.origin===process.env.RENDER_EXTERNAL_URL : ['http://'+req.headers.host,'https://'+req.headers.host].includes(req.headers.origin));
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body));}
 function security(res){res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https://*.googleusercontent.com; media-src 'self' blob: https://*.googleusercontent.com https://*.googlevideo.com; connect-src 'self' https://*.googleusercontent.com https://*.googlevideo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");}
-function authenticated(req,res){
-  if(!password){json(res,503,{error:'Configure APP_PASSWORD no Render.'});return false;}
-  const a=Buffer.from(req.headers.authorization||''),b=Buffer.from('Basic '+Buffer.from('owner:'+password).toString('base64'));
-  if(a.length!==b.length||!crypto.timingSafeEqual(a,b)){
-    res.writeHead(401,{'WWW-Authenticate':'Basic realm="Minha Galeria"'});res.end('Login necessário');return false;
-  }
-  return true;
-}
 function readiness(){return {engine:fs.existsSync(bin),account:fs.existsSync(config),busy,maxBytes};}
 function safeName(input){
   const decoded=decodeURIComponent(String(input||''));
@@ -322,8 +315,9 @@ const server=http.createServer(async(req,res)=>{
   security(res);
   const url=new URL(req.url,'http://localhost');
   if(req.method==='GET'&&url.pathname==='/healthz')return json(res,200,{ok:true});
-  if(!authenticated(req,res))return;
   try{
+    if(await auth.handle(req,res,url))return;
+    if(!auth.authorize(req,res,url))return;
     if(req.method==='GET'&&url.pathname==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end(fs.readFileSync(path.join(__dirname,'index.html')));}
     if(req.method==='GET'&&url.pathname==='/assets/hls.min.js'){
       const file=require.resolve('hls.js/dist/hls.min.js');
